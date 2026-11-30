@@ -926,6 +926,8 @@ var database = new MemoryDatabase(bin, maxDegreeOfParallelism: Environment.Proce
 
 The use of Parallel can greatly improve the construct performance. Recommend to use `Environment.ProcessorCount`.
 
+A database is one binary and is read from one array or span, so it can be 2 GB at most (the most a `byte[]` holds); a builder whose tables do not fit says so. Loading reads every row into an object, so long before that limit it is the memory of the rows and the time to load them that count: 1.3 GB of rows of about a kilobyte each load in a second or two.
+
 If you want to reduce code size of generated code, the Validator and the MetaDatabase can be left out of it with `GenerateValidator = false` and `GenerateMetaDatabase = false` of `[MasterMemoryGeneratorOptions]`, see below. To leave them out of one build only (the client, but not the tool that imports and validates the data), write the attribute twice, inside `#if`:
 
 ```csharp
@@ -953,7 +955,7 @@ var db = new MemoryDatabase(bin, options);
 * Each table is compressed by itself, and a table too small to gain from it is left as it is
 * A database is read with the processor it was written with, which is what giving the same options to both sees to. A compressed database read without one throws an `InvalidOperationException` that names the table and says what to pass. The other way round works: a processor leaves a table that is not compressed as it is, so a database that is given the processor reads both
 * `Lz4BlockProcessor` writes what MasterMemory v3 wrote, so this is also how a database built by v3 is read, see "v3 -> v4 migration"
-* `new Lz4BlockProcessor()` refuses a table that says it decompresses to more than 64 MB, which guards against data from outside. Master data is your own: `new Lz4BlockProcessor(maxDecompressedSize)` raises the limit for a table that is larger
+* `new Lz4BlockProcessor()` refuses a table that says it decompresses to more than 64 MB, which guards against data from outside. Master data is your own: `new Lz4BlockProcessor(maxDecompressedSize)` raises the limit for a table that is larger. The limit is on reading only: a builder writes a larger table with the default processor without a word, and the database that is then read with it throws `MessagePackSerializationException` ("LZ4 envelope declares a ... byte decompressed length, which exceeds the configured maximum"). Give the processor with the higher limit to both
 * A builder made by `db.ToDatabaseBuilder()` writes with the options the database was read with, so a database that was read with a processor is written compressed again. `db.ToDatabaseBuilder(new MemoryDatabaseOptions())` writes it as it is
 * `TableInfo.DumpAsJson(options)` shows a compressed table
 * `MessagePack.LZ4` uses the native libraries of [NativeCompressions](https://github.com/Cysharp/NativeCompressions); see its supported platforms, and "Getting Started(Unity)" for Unity
@@ -1041,6 +1043,7 @@ MasterMemory v4 runs on [MessagePack for C# v4](https://github.com/MessagePack-C
 * Changing a loaded database costs less: a change used to copy and sort its table, sort every index of it and construct a database, each time; now it is one pass over the rows, and the indexes are built once when the database is made. The generated code for it no longer grows with the square of the number of tables (every method of every table named all tables)
 * `DatabaseBuilder.ToMemoryDatabase()` is new: a database from rows without building and reading a binary
 * `DatabaseBuilder` writes the tables in `Build` and `WriteToStream`, not in `Append`: a row the serializer cannot write is reported there, and the rows are held by the builder until then. The binary is the same. `db.ToDatabaseBuilder()` therefore serializes nothing by itself
+* A database of more than 1 GB is built in the time its size takes (1.3 GB in about a second). Before, the buffer the tables are written into stopped doubling at 1 GB and grew by what each write asked for, copying the gigabyte it had every time, so such a build did not finish. A database that would be more than 2 GB, the most a `byte[]` holds, is refused by `Build` and `WriteToStream` with an `InvalidOperationException` that says so; before, it failed with `ArgumentOutOfRangeException` or `OverflowException` from inside
 * A null row given to `Append` is an `ArgumentException` that says which table and which index, instead of a `NullReferenceException`
 * The name of a table is no longer read from its `[MemoryTable]` attribute by reflection when a database is loaded or a table is appended; the generated code passes it
 * Target frameworks are `netstandard2.0`, `netstandard2.1` and `net9.0`

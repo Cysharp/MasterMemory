@@ -355,9 +355,10 @@ namespace MasterMemory
             using (var headerStream = new MemoryStream())
             {
                 DatabaseHeader.Write(headerStream, header);
-                var headerLength = checked((int)headerStream.Length);
+                ByteBufferWriter.ThrowIfLargerThanAnArray(headerStream.Length + tables.CurrentOffset);
+                var headerLength = (int)headerStream.Length;
 
-                var binary = new byte[checked(headerLength + tables.CurrentOffset)];
+                var binary = new byte[headerLength + tables.CurrentOffset];
                 headerStream.Position = 0;
                 headerStream.Read(binary, 0, headerLength);
                 tables.WrittenSpan.CopyTo(binary.AsSpan(headerLength));
@@ -369,7 +370,14 @@ namespace MasterMemory
         public void WriteToStream(Stream stream)
         {
             var tables = SerializeTables(out var header);
-            DatabaseHeader.Write(stream, header);
+            using (var headerStream = new MemoryStream())
+            {
+                // the header first into a stream of its own: what is larger than a database can be read as is not written at all
+                DatabaseHeader.Write(headerStream, header);
+                ByteBufferWriter.ThrowIfLargerThanAnArray(headerStream.Length + tables.CurrentOffset);
+                stream.Write(headerStream.GetBuffer(), 0, (int)headerStream.Length);
+            }
+
             var written = tables.WrittenSegment;
             stream.Write(written.Array!, written.Offset, written.Count);
         }
