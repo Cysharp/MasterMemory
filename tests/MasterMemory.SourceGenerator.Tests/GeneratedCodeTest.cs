@@ -186,11 +186,15 @@ namespace C
         generated.ShouldNotContain("MasterMemory.ItemTable.g.cs");
     }
 
-    [Fact]
-    public void ReturnNullIfKeyNotFound()
+    // Until v3 IsReturnNullIfKeyNotFound = true made FindBy*** of a unique key return null. The option is gone: a project
+    // that still sets it gets an error that says what to do, and the lookups it generates throw like everybody's.
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    public void ReturnNullIfKeyNotFoundIsAnError(string value)
     {
-        var codes = Helper.GenerateCode("""
-[assembly: MasterMemoryGeneratorOptions(IsReturnNullIfKeyNotFound = true)]
+        var (compilation, diagnostics) = CSharpGeneratorRunner.RunGenerator($$"""
+[assembly: MasterMemoryGeneratorOptions(IsReturnNullIfKeyNotFound = {{value}})]
 
 [MemoryTable("item")]
 public class Item
@@ -200,16 +204,85 @@ public class Item
     [SecondaryKey(1), NonUnique] public int Level { get; set; }
 }
 """);
+        diagnostics.ShouldBeEmpty();
+
+        var obsolete = compilation.GetDiagnostics(TestContext.Current.CancellationToken).Where(x => x.Id == "CS0619").ToArray();
+        obsolete.Length.ShouldBe(1);
+        WriteLine(obsolete[0].ToString());
+        obsolete[0].Severity.ShouldBe(Microsoft.CodeAnalysis.DiagnosticSeverity.Error);
+        obsolete[0].GetMessage().ShouldContain("TryFindBy***(key, out var row)");
+        obsolete[0].Location.GetLineSpan().StartLinePosition.Line.ShouldBe(0); // where it is set, not in generated code
+
+        var code = compilation.SyntaxTrees.Single(x => Path.GetFileName(x.FilePath) == "MasterMemory.ItemTable.g.cs").ToString();
+        code.ShouldContain("public global::Item FindByItemId(int key)");
+        code.ShouldContain("public global::Item FindByName(string key)");
+        code.ShouldContain("return ThrowKeyNotFound(key);");
+        code.ShouldNotContain("return default;");
+        code.ShouldContain("public RangeView<global::Item> FindByLevel(int key)");
+    }
+
+    // TryFindBy*** is how a key that may be missing is asked for: where the attribute exists, the row is marked as
+    // possibly null when the method returns false, as the row of Dictionary.TryGetValue is.
+    [Fact]
+    public void TryFindMarksItsRowMaybeNull()
+    {
+        var codes = Helper.GenerateCode("""
+[MemoryTable("item")]
+public class Item
+{
+    [PrimaryKey] public int ItemId { get; set; }
+    [SecondaryKey(0)] public string Name { get; set; }
+    [SecondaryKey(1, 0)] public int Kind { get; set; }
+    [SecondaryKey(1, 1)] public int No { get; set; }
+}
+""");
 
         var code = codes["MasterMemory.ItemTable.g.cs"];
-        WriteLine(code);
+        code.ShouldContain("public bool TryFindByItemId(int key, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out global::Item result)");
+        code.ShouldContain("public bool TryFindByName(string key, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out global::Item result)");
+        code.ShouldContain("public bool TryFindByKindAndNo(int kind, int no, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out global::Item result)");
+    }
 
-        // every unique key says it in its return type, not only the inlined numeric primary key
-        code.ShouldContain("public global::Item? FindByItemId(int key)");
-        code.ShouldContain("public global::Item? FindByName(string key)");
-        code.ShouldContain("return default;");
-        code.ShouldNotContain("return ThrowKeyNotFound(key);");
-        code.ShouldContain("public RangeView<global::Item> FindByLevel(int key)");
+    // nullable analysis of the caller: the row is not null after a true, and may be null otherwise
+    [Fact]
+    public void TryFindIsUnderstoodByNullableAnalysis()
+    {
+        var (compilation, diagnostics) = CSharpGeneratorRunner.RunGenerator("""
+#nullable enable
+[MemoryTable("item")]
+public class Item
+{
+    [PrimaryKey] public int ItemId { get; set; }
+    public string Name { get; set; } = "";
+}
+
+public static class Caller
+{
+    public static string Checked(MasterMemory.Tables.ItemTable table)
+    {
+        if (table.TryFindByItemId(1, out var item)) { return item.Name; }
+        return "";
+    }
+
+    public static string Unchecked(MasterMemory.Tables.ItemTable table)
+    {
+        table.TryFindByItemId(1, out var item);
+        return item.Name;
+    }
+
+    public static string Find(MasterMemory.Tables.ItemTable table)
+    {
+        return table.FindByItemId(1).Name;
+    }
+}
+""");
+        diagnostics.ShouldBeEmpty();
+
+        var nullable = compilation.GetDiagnostics(TestContext.Current.CancellationToken).Where(x => x.Id.StartsWith("CS86")).ToArray();
+        foreach (var item in nullable) WriteLine(item.ToString());
+        nullable.Length.ShouldBe(1);
+        nullable[0].Id.ShouldBe("CS8602"); // dereference of a possibly null reference
+        nullable[0].Location.SourceTree!.ToString().Substring(nullable[0].Location.SourceSpan.Start - 7, 11).ShouldBe("return item");
     }
 
     [Fact]

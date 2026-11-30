@@ -5,7 +5,7 @@ namespace MasterMemory.SourceGenerator;
 
 // The two Omit* members are the reverse of the attribute's Generate* properties, so that default(MasterMemoryGeneratorOptions),
 // which stands for "no attribute", generates everything.
-readonly record struct MasterMemoryGeneratorOptions(string? Namespace, string PrefixClassName, bool IsReturnNullIfKeyNotFound, bool OmitMetaDatabase, bool OmitValidator)
+readonly record struct MasterMemoryGeneratorOptions(string? Namespace, string PrefixClassName, bool OmitMetaDatabase, bool OmitValidator)
 {
     public const string GenerateMetaDatabase = nameof(GenerateMetaDatabase);
     public const string GenerateValidator = nameof(GenerateValidator);
@@ -16,11 +16,10 @@ readonly record struct MasterMemoryGeneratorOptions(string? Namespace, string Pr
 
         var ns = args.FirstOrDefault(x => x.Key == nameof(Namespace)).Value.Value as string ?? null;
         var prefix = args.FirstOrDefault(x => x.Key == nameof(PrefixClassName)).Value.Value as string ?? "";
-        var isReturnNull = args.FirstOrDefault(x => x.Key == nameof(IsReturnNullIfKeyNotFound)).Value.Value as bool? ?? null;
         var generateMetaDatabase = args.FirstOrDefault(x => x.Key == GenerateMetaDatabase).Value.Value as bool? ?? null;
         var generateValidator = args.FirstOrDefault(x => x.Key == GenerateValidator).Value.Value as bool? ?? null;
 
-        return new MasterMemoryGeneratorOptions(ns, prefix, isReturnNull ?? false, OmitMetaDatabase: !(generateMetaDatabase ?? true), OmitValidator: !(generateValidator ?? true));
+        return new MasterMemoryGeneratorOptions(ns, prefix, OmitMetaDatabase: !(generateMetaDatabase ?? true), OmitValidator: !(generateValidator ?? true));
     }
 
     public static void EmitAttribute(IncrementalGeneratorPostInitializationContext context)
@@ -39,6 +38,11 @@ namespace MasterMemory
     {
         public string? Namespace { get; set; } = null;
         public string PrefixClassName { get; set; } = "";
+
+        // Until v3 this made every FindBy*** of a unique key return null for a key that is not there. It is kept so that
+        // a project that sets it is told what to do; it is read by nothing.
+        [Obsolete("IsReturnNullIfKeyNotFound was removed in MasterMemory v4. FindBy*** of a unique key always throws KeyNotFoundException for a key that is not found, also where its result is compared with null: use TryFindBy***(key, out var row) for a key that may be missing, and remove this setting.", true)]
+        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
         public bool IsReturnNullIfKeyNotFound { get; set; } = false;
 
         /// <summary>

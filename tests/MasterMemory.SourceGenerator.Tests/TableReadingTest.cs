@@ -334,7 +334,7 @@ public class Item
 
         // unique
         table.ShouldContain("public global::Item FindByGenderAndAge(global::Gender gender, int age)");
-        table.ShouldContain("public bool TryFindByGenderAndAge(global::Gender gender, int age, out global::Item result)");
+        table.ShouldContain("public bool TryFindByGenderAndAge(global::Gender gender, int age, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out global::Item result)");
         table.ShouldContain("public global::Item? FindClosestByGenderAndAge(global::Gender gender, int age, bool selectLower = true)");
         table.ShouldContain("public RangeView<global::Item> FindRangeByGenderAndAge(global::Gender minGender, int minAge, global::Gender maxGender, int maxAge)");
         table.ShouldContain("var comparable = new PrimaryIndexComparable(gender, age);");
@@ -376,7 +376,7 @@ public class Item
 }
 """);
 
-        table.ShouldContain("public bool TryFindByResultAndIndexAndClassAndKey(int resultKey1, int indexKey2, int @class, int keyKey4, out global::Item result)");
+        table.ShouldContain("public bool TryFindByResultAndIndexAndClassAndKey(int resultKey1, int indexKey2, int @class, int keyKey4, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out global::Item result)");
         table.ShouldContain("FindRangeByResultAndIndexAndClassAndKey(int minResult, int minIndex, int minClass, int minKey, int maxResult, int maxIndex, int maxClass, int maxKey)");
     }
 

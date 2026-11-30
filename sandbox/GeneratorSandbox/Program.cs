@@ -5,7 +5,6 @@ using System.Runtime.CompilerServices;
 
 //[assembly: MasterMemoryGeneratorOptions(
 //    Namespace = "Z",
-//    IsReturnNullIfKeyNotFound = true,
 //    PrefixClassName = "")]
 
 // to create database, use DatabaseBuilder and Append method.

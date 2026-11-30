@@ -17,7 +17,7 @@ static class TableEmitter
 {
     const string AggressiveInlining = "[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]";
 
-    public static string Emit(string @namespace, GenerationContext table, bool throwIfKeyNotFound, bool generateMetaDatabase, bool generateValidator)
+    public static string Emit(string @namespace, GenerationContext table, bool hasMaybeNullWhen, bool generateMetaDatabase, bool generateValidator)
     {
         var writer = CodeWriter.Rent();
         var element = table.FullTypeName;
@@ -105,7 +105,7 @@ static class TableEmitter
                 }
                 else
                 {
-                    EmitUniqueLookups(writer, element, key, throwIfKeyNotFound);
+                    EmitUniqueLookups(writer, element, key, hasMaybeNullWhen);
                 }
                 writer.Line();
                 EmitComparable(writer, element, key);
@@ -184,18 +184,19 @@ static class TableEmitter
         }
     }
 
-    // one row per key: Find, TryFind, FindClosest (the row at the key, or the nearest one), FindRange
-    static void EmitUniqueLookups(CodeWriter writer, string element, KeyBase key, bool throwIfKeyNotFound)
+    // one row per key: Find, TryFind, FindClosest (the row at the key, or the nearest one), FindRange.
+    // Find throws for a key that is not there and TryFind is how to ask for one that may be missing: its row is marked
+    // [MaybeNullWhen(false)] where the attribute exists, so that nullable analysis knows what a false leaves in it.
+    static void EmitUniqueLookups(CodeWriter writer, string element, KeyBase key, bool hasMaybeNullWhen)
     {
         var methodName = key.BuildMethodName();
         var parameters = new KeyParameters(key.Properties.ToArray());
         var index = key.TableName;
         var comparable = key.ComparableName;
-        var nullable = throwIfKeyNotFound ? "" : "?";
-        var notFound = throwIfKeyNotFound ? $"return ThrowKeyNotFound({parameters.Value});" : "return default;";
+        var maybeNull = hasMaybeNullWhen ? "[global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] " : "";
 
         writer.Line(AggressiveInlining);
-        using (writer.Block($"public {element}{nullable} FindBy{methodName}({parameters.Declaration})"))
+        using (writer.Block($"public {element} FindBy{methodName}({parameters.Declaration})"))
         {
             if (key.CanInlineBinarySearch)
             {
@@ -203,12 +204,12 @@ static class TableEmitter
             }
             writer.Line($"var index = FindIndexBy{methodName}({parameters.Arguments});");
             writer.Line($"if (index >= 0) {{ return {index}[index]; }}");
-            writer.Line(notFound);
+            writer.Line($"return ThrowKeyNotFound({parameters.Value});");
         }
 
         writer.Line();
         writer.Line(AggressiveInlining);
-        using (writer.Block($"public bool TryFindBy{methodName}({parameters.Declaration}, out {element} result)"))
+        using (writer.Block($"public bool TryFindBy{methodName}({parameters.Declaration}, {maybeNull}out {element} result)"))
         {
             if (key.CanInlineBinarySearch)
             {

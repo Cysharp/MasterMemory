@@ -31,7 +31,6 @@ public class Item
         var codes = Helper.GenerateCode("""
 [assembly: MasterMemoryGeneratorOptions(
     Namespace = "MyNamespace",
-    IsReturnNullIfKeyNotFound = true,
     PrefixClassName = "FooBarBaz")]
 
 [MemoryTable("item")]
@@ -48,7 +47,6 @@ public class Item
         WriteLine(mainCode);
 
         mainCode.ShouldContain("namespace MyNamespace.Tables");
-        mainCode.ShouldNotContain("return ThrowKeyNotFound(key);");
         mainCode.ShouldContain("public sealed partial class ItemTable");
     }
 

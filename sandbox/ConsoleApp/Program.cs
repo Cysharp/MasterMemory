@@ -23,7 +23,6 @@ using System.Threading;
 
 [assembly: MasterMemoryGeneratorOptions(
     Namespace = "ConsoleApp" // ,
-                             // IsReturnNullIfKeyNotFound = true,
                              // PrefixClassName = "Foo"
 )]
 
