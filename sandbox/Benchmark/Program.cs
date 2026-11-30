@@ -13,12 +13,15 @@ namespace Benchmark
         // dotnet run -c Release -- --filter *                 every benchmark, measured until the results are stable
         // dotnet run -c Release -- --filter * --job short     a quick look: three iterations each
         // dotnet run -c Release -- --filter *Lookup*          one class
-        // dotnet run -c Release -- size                       the size of the database each engine stores
+        // dotnet run -c Release -- size                       the size of the database each engine stores,
+        //                                                     and of a table with member names and with integer keys
         static void Main(string[] args)
         {
             if (args.Length > 0 && args[0] == "size")
             {
                 SizeReport.Run();
+                Console.WriteLine();
+                KeyFormatReport.Run();
                 return;
             }
 
