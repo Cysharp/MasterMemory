@@ -132,6 +132,8 @@ src/MasterMemory.Unity/[Uu]ser[Ss]ettings/
 src/MasterMemory.Unity/*.sln
 src/MasterMemory.Unity/*.csproj
 src/MasterMemory.Unity/*.unitypackage
+# what NuGetForUnity restores from Assets/packages.config when the project is opened
+src/MasterMemory.Unity/Assets/Packages/*
 !src/MasterMemory.Unity/Packages/
 
 # fuzzing (tests/MasterMemory.Tests.Fuzz/fuzz.ps1): the published and instrumented harness, the corpus that grows per machine,
