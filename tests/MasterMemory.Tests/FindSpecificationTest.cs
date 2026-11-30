@@ -20,9 +20,9 @@ namespace MasterMemory.Tests
     //   FindRangeBy             every row with min <= key <= max, in index order or reversed; empty when min is after max
     public class FindSpecificationTest
     {
-        readonly Xunit.Abstractions.ITestOutputHelper output;
+        readonly ITestOutputHelper output;
 
-        public FindSpecificationTest(Xunit.Abstractions.ITestOutputHelper output)
+        public FindSpecificationTest(ITestOutputHelper output)
         {
             this.output = output;
         }
@@ -41,7 +41,7 @@ namespace MasterMemory.Tests
                 if (counts[operation] <= 4) list.Add(operation + ": " + detail); // a few of each kind are enough to read
             }
 
-            public void ShouldBeNone(Xunit.Abstractions.ITestOutputHelper output)
+            public void ShouldBeNone(ITestOutputHelper output)
             {
                 output.WriteLine($"{Checked} answers checked");
                 foreach (var item in counts) output.WriteLine($"{item.Value} wrong: {item.Key}");

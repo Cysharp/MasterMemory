@@ -132,7 +132,7 @@ public class Person
 
         // CS0246 / CS0234 / CS0012 for MessagePack are the references this test compilation does not have; what is
         // looked for here is a name of the generated code itself that no longer exists.
-        var unknownMembers = compilation.GetDiagnostics()
+        var unknownMembers = compilation.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(x => x.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error)
             .Where(x => x.Id is "CS0103" or "CS0117" or "CS1061" or "CS0535" or "CS0540" or "CS0539")
             .Select(x => x.ToString())

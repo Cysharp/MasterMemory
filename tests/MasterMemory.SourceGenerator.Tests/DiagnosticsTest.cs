@@ -92,18 +92,18 @@ public partial class Item
 {
     [PrimaryKey] public int A { get; set; }
 }
-""", path: "Item.A.cs"),
+""", path: "Item.A.cs", cancellationToken: TestContext.Current.CancellationToken),
                 Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("""
 using MasterMemory;
 public partial class Item
 {
     [PrimaryKey] public int B { get; set; }
 }
-""", path: "Item.B.cs"),
+""", path: "Item.B.cs", cancellationToken: TestContext.Current.CancellationToken),
             ],
             CSharpGeneratorRunner.RunGenerator("").Item1.References);
         Microsoft.CodeAnalysis.CSharp.CSharpGeneratorDriver.Create(new MasterMemoryGenerator())
-            .RunGeneratorsAndUpdateCompilation(compilation, out _, out var diagnostics);
+            .RunGeneratorsAndUpdateCompilation(compilation, out _, out var diagnostics, TestContext.Current.CancellationToken);
 
         diagnostics.Select(x => x.Id).ShouldBe(["MAM006"]);
         diagnostics[0].GetMessage().ShouldContain("PrimaryKey of Item has A, B at keyOrder 0");

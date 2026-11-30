@@ -2,16 +2,18 @@
 
 	<PropertyGroup>
 		<TargetFramework>net9.0</TargetFramework>
+		<!-- xunit.v3: a test project is an application that runs its own tests -->
+		<OutputType>Exe</OutputType>
 	</PropertyGroup>
 
 	<ItemGroup>
 		<!-- MasterMemory does not reference it: compression is what an application plugs in. The tests do, to read the
 		     databases of v3 (Golden/*.bin), which are compressed, and to write compressed ones. -->
 		<PackageReference Include="MessagePack.LZ4" Version="4.0.0-rc.1" />
-		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
 		<PackageReference Include="Shouldly" Version="4.2.1" />
-		<PackageReference Include="xunit" Version="2.9.2" />
-		<PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+		<PackageReference Include="xunit.v3" Version="4.0.3" />
+		<PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -34,7 +36,6 @@
 	</ItemGroup>
 	<ItemGroup>
 		<Using Include="Xunit" />
-		<Using Include="Xunit.Abstractions" />
 		<Using Include="Shouldly" />
 	</ItemGroup>
 

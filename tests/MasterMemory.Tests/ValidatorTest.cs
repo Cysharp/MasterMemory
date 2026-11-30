@@ -10,15 +10,17 @@ namespace MasterMemory.Tests
 {
     public class ValidatorTest
     {
+#if UNITY_2018_3_OR_NEWER
         readonly Xunit.Abstractions.ITestOutputHelper output;
 
-#if UNITY_2018_3_OR_NEWER
         public ValidatorTest()
         {
             this.output = new Xunit.Abstractions.DebugLogTestOutputHelper();
         }
 #else
-        public ValidatorTest(Xunit.Abstractions.ITestOutputHelper output)
+        readonly ITestOutputHelper output;
+
+        public ValidatorTest(ITestOutputHelper output)
         {
             this.output = output;
         }
