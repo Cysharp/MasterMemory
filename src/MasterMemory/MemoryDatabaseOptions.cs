@@ -7,33 +7,38 @@ namespace MasterMemory
     /// <summary>
     /// How the tables of a database are read and written: the formatters of the rows, the processor the tables are
     /// compressed with, whether strings are interned. One instance is given to the database and to the builder alike,
-    /// and is meant to be made once and kept: it holds what MessagePack has made for the formatters, so that a second
-    /// builder does not make it again, nor a second database that does not intern or that shares its pool.
+    /// and is meant to be made once and kept: it holds what MessagePack has made for the formatters, and the pool of
+    /// the strings that were interned, so that the next database shares both.
     /// </summary>
     /// <remarks>
     /// <code>
-    /// var options = new MemoryDatabaseOptions { MessageProcessor = new Lz4BlockProcessor() };
+    /// static readonly MemoryDatabaseOptions options = new MemoryDatabaseOptions { MessageProcessor = new Lz4BlockProcessor() };
+    ///
     /// var binary = new DatabaseBuilder(options).Append(rows).Build();
     /// var database = new MemoryDatabase(binary, options);
     /// </code>
-    /// A changed copy is made with <c>with</c>: <c>options with { InternString = false }</c>.
+    /// A changed copy is made with <c>with</c>: <c>options with { InternString = false }</c>. A copy starts with nothing
+    /// of what the original holds: it has a pool of its own.
     /// </remarks>
     public sealed record MemoryDatabaseOptions
     {
-        /// <summary>
-        /// What a database and a builder use when they are given no options: MessagePack's source-generated and
-        /// built-in formatters, no compression, and the strings interned within each database.
-        /// </summary>
-        public static MemoryDatabaseOptions Default { get; } = new MemoryDatabaseOptions();
-
         // The formatters of the default factory are the same for every options that have no factory of their own.
         // Master data is not attacker-controlled input, so the dictionaries and sets inside a row keep the default comparer.
         static readonly MessagePackFormatterResolver defaultResolver = CreateResolver(MessagePackFormatterFactory.DefaultAot);
 
-        // What MessagePack made for these options. Not a part of what the options say: a copy made by `with` starts
-        // without them (the copy constructor below), and two options that say the same are equal whatever they hold.
-        MessagePackSerializerOptions? plain;
-        MessagePackSerializerOptions? sharedInterning;
+        // What MessagePack made for these options: serializer options over a resolver. A resolver is where the
+        // formatters of a factory chain are kept once they are made, so each of the two is first of all a cache of
+        // formatters. Neither is a part of what the options say: a copy made by `with` starts without them (the copy
+        // constructor below), and two options that say the same are equal whatever they hold.
+        //
+        // The chain as the options have it: FormatterFactory, or DefaultAot. A builder writes with it, and a database
+        // reads with it when strings are not interned.
+        MessagePackSerializerOptions? serializerOptions;
+
+        // The same chain with MessagePack's interning factory in front of it, which a database reads with when strings
+        // are interned. Its resolver has formatters of its own for that chain, and it is also where the pool of
+        // interned strings is: the pool is the interning factory's, and nothing but this chain has that factory.
+        MessagePackSerializerOptions? serializerOptionsWithInterning;
 
         public MemoryDatabaseOptions()
         {
@@ -43,26 +48,24 @@ namespace MasterMemory
         MemoryDatabaseOptions(MemoryDatabaseOptions original)
         {
             InternString = original.InternString;
-            ShareInternedStrings = original.ShareInternedStrings;
             FormatterFactory = original.FormatterFactory;
             MessageProcessor = original.MessageProcessor;
         }
 
         /// <summary>
-        /// Whether a string is one object within a database, wherever it occurs: in two rows, in two tables. The
-        /// default is true. It is about reading; a builder writes the same either way.
+        /// Whether a string is one object wherever it occurs: in two rows, in two tables, and in two databases that are
+        /// read with these options. The default is true. It is about reading; a builder writes the same either way.
         /// </summary>
+        /// <remarks>
+        /// The pool that finds a string that was read before belongs to these options. Every database read with them
+        /// goes through it, so a database that is loaded again (master data that is reloaded while the application
+        /// runs) gets the string objects the one before it has, for every string that did not change. The pool keeps
+        /// its strings alive as long as the options are, also when no database has them any more;
+        /// <see cref="ClearInternedStrings"/> lets go of them. A database does not hold on to the options it was read
+        /// with: options that are not kept are collected, and their pool with them, once the database is loaded. So is
+        /// the pool of a database that is given no options, which has options made for itself.
+        /// </remarks>
         public bool InternString { get; init; } = true;
-
-        /// <summary>
-        /// Whether the databases that are read with these options share their strings with one another. The default
-        /// is false: each database has a pool of its own, which is gone when the database is loaded, so nothing but a
-        /// database keeps its strings alive. Set to true, the pool is these options' own: a database that is loaded
-        /// again (master data that is reloaded while the application runs) gets the string objects the one before it
-        /// has, for every string that did not change. In return a string stays alive as long as the options do, also
-        /// when no database has it any more. Has no meaning when <see cref="InternString"/> is false.
-        /// </summary>
-        public bool ShareInternedStrings { get; init; }
 
         /// <summary>
         /// The formatters of the rows and their members. The default, null, is
@@ -78,11 +81,28 @@ namespace MasterMemory
         /// </summary>
         public MessagePackMessageProcessor? MessageProcessor { get; init; }
 
+        /// <summary>
+        /// Lets go of the pool of interned strings: of the pool itself, not only of what is in it. The strings stay
+        /// with the databases that have them. The next database read with these options starts a new pool, so it does
+        /// not share its strings with the ones before it. A database that is being read meanwhile finishes with the
+        /// pool it started with.
+        /// </summary>
+        /// <remarks>
+        /// For options that are kept while databases come and go, to drop the strings that no database has any more;
+        /// and after the only database there will be is loaded, as the pool is of no use from then on.
+        /// </remarks>
+        public void ClearInternedStrings()
+        {
+            // The pool cannot be had without the chain it is in, so the whole of it goes: the pool, and the formatters
+            // that were made for reading with it. The next database makes them again, which costs a kilobyte or two.
+            // What a builder writes with (serializerOptions) is another chain and stays.
+            Volatile.Write(ref serializerOptionsWithInterning, null);
+        }
+
         public bool Equals(MemoryDatabaseOptions? other)
         {
             return other is not null
                 && InternString == other.InternString
-                && ShareInternedStrings == other.ShareInternedStrings
                 && Equals(FormatterFactory, other.FormatterFactory)
                 && Equals(MessageProcessor, other.MessageProcessor);
         }
@@ -92,20 +112,32 @@ namespace MasterMemory
             unchecked
             {
                 var hash = InternString ? 1 : 0;
-                hash = (hash * 397) ^ (ShareInternedStrings ? 1 : 0);
                 hash = (hash * 397) ^ (FormatterFactory?.GetHashCode() ?? 0);
                 hash = (hash * 397) ^ (MessageProcessor?.GetHashCode() ?? 0);
                 return hash;
             }
         }
 
+        // What a database and a builder keep of the options they were given: what the options say, so that a builder
+        // made from a database writes the way the database was read, and the formatters a builder writes with
+        // (serializerOptions). Not the chain that interns, and so not the pool. A database lives long and the pool is of use only while databases are being read, so the pool stays
+        // with the instance the application has: it goes when the application lets go of that instance or calls
+        // ClearInternedStrings, whatever databases there still are.
+        internal MemoryDatabaseOptions WithoutPool()
+        {
+            var copy = new MemoryDatabaseOptions(this);
+            copy.serializerOptions = GetWriteOptions();
+            return copy;
+        }
+
         // What a builder writes with, and a database reads with when strings are not interned. Made once.
         internal MessagePackSerializerOptions GetWriteOptions()
         {
-            return plain ?? Publish(ref plain, CreateOptions(FormatterFactory == null ? defaultResolver : CreateResolver(FormatterFactory)));
+            return Volatile.Read(ref serializerOptions)
+                ?? Publish(ref serializerOptions, CreateOptions(FormatterFactory == null ? defaultResolver : CreateResolver(FormatterFactory)));
         }
 
-        // What one database is read with.
+        // What a database is read with. Made once, and again after ClearInternedStrings.
         internal MessagePackSerializerOptions GetReadOptions()
         {
             if (!InternString)
@@ -113,16 +145,7 @@ namespace MasterMemory
                 return GetWriteOptions();
             }
 
-            if (ShareInternedStrings)
-            {
-                return sharedInterning ?? Publish(ref sharedInterning, CreateOptions(CreateInterningResolver()));
-            }
-
-            // Made for this load. The pool is the interning factory's own, and the factory is this resolver's own:
-            // both are gone when the database is loaded. The strings of a database are therefore one instance each
-            // within that database, and nothing keeps them alive after the database itself is dropped. Making a
-            // resolver for a load costs a kilobyte or two, measured, and no time that could be told apart.
-            return CreateOptions(CreateInterningResolver());
+            return Volatile.Read(ref serializerOptionsWithInterning) ?? Publish(ref serializerOptionsWithInterning, CreateOptions(CreateInterningResolver()));
         }
 
         // MessagePack's StringInterningFormatterFactory, in front of everything else: a string that was read before is
@@ -130,6 +153,10 @@ namespace MasterMemory
         // string that is already there is not allocated a second time). It is put in front here and not by the
         // application, because a resolver does not give its chain back: nothing can be put in front of options that
         // are made already.
+        //
+        // The factory is made here and nothing else has it, so its pool is reached through these options only. That
+        // is what makes letting go of the resolver the same as letting go of the pool: there is no set to empty (which
+        // would keep the memory it had grown to), and nothing to lock.
         MessagePackFormatterResolver CreateInterningResolver()
         {
             return CreateResolver(MessagePackFormatterFactory.Combine(new StringInterningFormatterFactory(), FormatterFactory ?? MessagePackFormatterFactory.DefaultAot));
@@ -145,8 +172,8 @@ namespace MasterMemory
             return new MessagePackFormatterResolver(factory) { HashFloodingResistant = false };
         }
 
-        // Two threads that come here at the same time both get the one that was stored first: a pool that is shared
-        // has to be one pool.
+        // Two threads that come here at the same time both get the one that was stored first: databases that are
+        // loaded at the same time have to end up with one pool.
         static MessagePackSerializerOptions Publish(ref MessagePackSerializerOptions? field, MessagePackSerializerOptions made)
         {
             return Interlocked.CompareExchange(ref field, made, null) ?? made;

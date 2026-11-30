@@ -22,17 +22,22 @@ namespace MasterMemory
         // in the order the tables were set first, which is the order they are written in
         readonly List<TableEntry> entries = new List<TableEntry>();
 
-        /// <summary>What the builder writes with. A database made by the generated ToMemoryDatabase has the same.</summary>
-        public MemoryDatabaseOptions Options { get; }
+        /// <summary>
+        /// What the options the builder was given say, for the database the generated ToMemoryDatabase makes: a builder
+        /// made from that database writes the same way again. Not the instance that was given, see
+        /// <see cref="MemoryDatabaseBase.Options"/>.
+        /// </summary>
+        protected MemoryDatabaseOptions Options { get; }
 
         /// <param name="options">
         /// How every table is written: the formatters of the rows and their members, and the processor if the tables
-        /// are to be compressed. Null is <see cref="MemoryDatabaseOptions.Default"/>.
+        /// are to be compressed. Null is options that say nothing, <c>new MemoryDatabaseOptions()</c>.
         /// </param>
         protected DatabaseBuilderBase(MemoryDatabaseOptions? options)
         {
-            Options = options ?? MemoryDatabaseOptions.Default;
-            this.options = Options.GetWriteOptions();
+            options ??= new MemoryDatabaseOptions();
+            Options = options.WithoutPool();
+            this.options = options.GetWriteOptions();
         }
 
         /// <summary>

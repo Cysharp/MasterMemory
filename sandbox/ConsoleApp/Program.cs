@@ -28,8 +28,21 @@ using System.Threading;
 )]
 
 
+var options = new MemoryDatabaseOptions
+{
+    InternString = true,
+};
 
-var db = new MemoryDatabase(new byte[] { 1, 2, 3 });
+var db = new MemoryDatabase(new byte[] { 1, 2, 3 }, options);
+
+// db.ToDatabaseBuilder();
+
+
+
+
+// db.MonsterTable.FindByMonsterId(1);
+
+
 
 
 

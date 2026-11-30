@@ -546,7 +546,7 @@ public class Item
 
         // The one thing that is internal whatever the tables are: the constructor that takes the builder, which is
         // what DatabaseBuilder.ToMemoryDatabase() calls.
-        database.ShouldContain("internal MemoryDatabase(DatabaseBuilder builder)");
+        database.ShouldContain("internal MemoryDatabase(DatabaseBuilder builder, MasterMemory.MemoryDatabaseOptions options)");
         (database.Split("internal").Length - 1).ShouldBe(1);
     }
 

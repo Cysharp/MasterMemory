@@ -29,12 +29,12 @@ static class MemoryDatabaseEmitter
             }
 
             // From the tables of a builder: what DatabaseBuilder.ToMemoryDatabase calls. It takes the builder and asks
-            // it for each table, so that no constructor has a parameter per table. The options of the builder are the
-            // options of the database.
+            // it for each table, so that no constructor has a parameter per table. The options are those of the builder,
+            // which hands them over itself: they are a protected member of its base class.
             writer.Line();
-            writer.Line($"internal {name}({model.DatabaseBuilderName} builder)");
+            writer.Line($"internal {name}({model.DatabaseBuilderName} builder, MasterMemory.MemoryDatabaseOptions options)");
             writer.Indent();
-            writer.Line(": base(builder.Options)");
+            writer.Line(": base(options)");
             writer.Unindent();
             using (writer.OpenScope())
             {
@@ -59,10 +59,12 @@ static class MemoryDatabaseEmitter
                 /// <param name="databaseBinary">What DatabaseBuilder.Build returned.</param>
                 /// <param name="options">
                 /// How the tables are read: the formatters of the rows, the processor the tables were compressed with, whether
-                /// strings are interned. The default is MemoryDatabaseOptions.Default: MessagePack's source-generated formatters,
-                /// no compression, strings interned within the database. A database built by MasterMemory v3 is compressed with
-                /// LZ4 and takes new MemoryDatabaseOptions { MessageProcessor = new Lz4BlockProcessor() }, with the processor of
-                /// the MessagePack.LZ4 package. Make the options once and give the same ones to DatabaseBuilder.
+                /// strings are interned. With none given: MessagePack's source-generated formatters, no compression, and strings
+                /// interned within this database. A database built by MasterMemory v3 is compressed with LZ4 and takes
+                /// new MemoryDatabaseOptions { MessageProcessor = new Lz4BlockProcessor() }, with the processor of the
+                /// MessagePack.LZ4 package. Make the options once and give the same ones to every database and to
+                /// DatabaseBuilder: databases that are read with the same options share their interned strings, until
+                /// ClearInternedStrings() of the options is called.
                 /// </param>
                 /// <param name="maxDegreeOfParallelism">How many tables are deserialized at the same time.</param>
                 """);

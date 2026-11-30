@@ -318,7 +318,7 @@ public class T{{i:D3}}
 
         // the database is made from the builder itself, and no constructor has a parameter per table
         var builder = eighty["MasterMemory.DatabaseBuilder.g.cs"];
-        builder.ShouldContain("return new MemoryDatabase(this);");
+        builder.ShouldContain("return new MemoryDatabase(this, Options);");
         (builder.Split("new MemoryDatabase(").Length - 1).ShouldBe(1);
         (builder.Split("T079Table").Length - 1).ShouldBeLessThan(12);
 
@@ -328,7 +328,7 @@ public class T{{i:D3}}
         builder.ShouldNotContain("GetMethod");
 
         var database = eighty["MasterMemory.MemoryDatabase.g.cs"];
-        database.ShouldContain("internal MemoryDatabase(DatabaseBuilder builder)");
+        database.ShouldContain("internal MemoryDatabase(DatabaseBuilder builder, MasterMemory.MemoryDatabaseOptions options)");
         database.ShouldContain("this.T079Table = builder.BuildT079Table();");
         database.ShouldNotContain("T078Table T078Table,");
 
@@ -369,7 +369,7 @@ public class T{{i:D3}}
         // database made from a builder has the options of the builder
         database.ShouldContain($"public DatabaseBuilder ToDatabaseBuilder({options} = null)");
         database.ShouldContain("return new DatabaseBuilder(this, options ?? Options);");
-        database.ShouldContain(": base(builder.Options)");
+        database.ShouldContain(": base(options)");
 
         // new() finds the builder without parameters
         builder.ShouldContain("public DatabaseBuilder() : this(null) { }");

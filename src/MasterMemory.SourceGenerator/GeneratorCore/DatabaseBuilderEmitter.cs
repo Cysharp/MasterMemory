@@ -40,7 +40,7 @@ static class DatabaseBuilderEmitter
                 /// <param name="options">
                 /// How the tables are written: the formatters of the rows, and the processor if the tables are to be compressed
                 /// (new MemoryDatabaseOptions { MessageProcessor = new Lz4BlockProcessor() }, with the MessagePack.LZ4 package).
-                /// Null is MemoryDatabaseOptions.Default. Give the same options to the MemoryDatabase that reads the binary.
+                /// Null is new MemoryDatabaseOptions(). Give the same options to the MemoryDatabase that reads the binary.
                 /// </param>
                 """);
             writer.Line($"public {name}(MasterMemory.MemoryDatabaseOptions? options) : base({options}) {{ }}");
@@ -63,7 +63,7 @@ static class DatabaseBuilderEmitter
             writer.Line("/// </summary>");
             using (writer.Block($"public {database} ToMemoryDatabase()"))
             {
-                writer.Line($"return new {database}(this);");
+                writer.Line($"return new {database}(this, Options);");
             }
 
             // what the constructor of the database that ToMemoryDatabase calls asks for, table by table

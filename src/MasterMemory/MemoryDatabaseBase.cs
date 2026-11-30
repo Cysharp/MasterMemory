@@ -11,22 +11,25 @@ namespace MasterMemory
     public abstract class MemoryDatabaseBase
     {
         /// <summary>
-        /// What the database was read with, or what the builder it was made from writes with. A builder made by the
-        /// generated ToDatabaseBuilder writes with these, unless it is given others.
+        /// What the options the database was read with say, for the builder the generated ToDatabaseBuilder makes: it
+        /// writes with the same formatters and the same processor, unless it is given other options. This is not the
+        /// instance that was given. A database holds on to nothing of that one, and so not to its pool of interned
+        /// strings, which is there for reading databases and not for the one that has been read.
         /// </summary>
-        public MemoryDatabaseOptions Options { get; }
+        protected MemoryDatabaseOptions Options { get; }
 
         /// <summary>A database whose tables the generated constructor sets itself: the one made from a builder.</summary>
-        /// <param name="options">The options of the builder; null is <see cref="MemoryDatabaseOptions.Default"/>.</param>
+        /// <param name="options">The options of the builder; null is options that say nothing, <c>new MemoryDatabaseOptions()</c>.</param>
         protected MemoryDatabaseBase(MemoryDatabaseOptions? options)
         {
-            Options = options ?? MemoryDatabaseOptions.Default;
+            Options = options?.WithoutPool() ?? new MemoryDatabaseOptions();
         }
 
         /// <param name="databaseBinary">The database, as <see cref="DatabaseBuilderBase.Build"/> wrote it.</param>
         /// <param name="options">
         /// How every table is read: the formatters of the rows and their members, the processor if the tables are
-        /// compressed, whether strings are interned. Null is <see cref="MemoryDatabaseOptions.Default"/>.
+        /// compressed, whether strings are interned. Null is options that say nothing, <c>new MemoryDatabaseOptions()</c>,
+        /// made for this database: its strings are interned in a pool that nothing else uses.
         /// </param>
         /// <param name="maxDegreeOfParallelism">How many tables are deserialized at the same time.</param>
         protected MemoryDatabaseBase(byte[] databaseBinary, MemoryDatabaseOptions? options, int maxDegreeOfParallelism)
@@ -49,7 +52,7 @@ namespace MasterMemory
                 maxDegreeOfParallelism = 1;
             }
 
-            Init(header, databaseBinary.Slice(headerLength), Options.GetReadOptions(), maxDegreeOfParallelism);
+            Init(header, databaseBinary.Slice(headerLength), ReadOptions(options), maxDegreeOfParallelism);
         }
 
         /// <summary>
@@ -62,7 +65,15 @@ namespace MasterMemory
             : this(options)
         {
             var header = DatabaseHeader.Read(databaseBinary, out var headerLength);
-            Init(header, databaseBinary.Slice(headerLength), Options.GetReadOptions());
+            Init(header, databaseBinary.Slice(headerLength), ReadOptions(options));
+        }
+
+        // The tables are read with the options that were given, so that their pool is the one every database read
+        // with them shares. With none given, options are made for this read and are let go of with it: the database
+        // keeps its copy (Options), which has no pool.
+        static MessagePackSerializerOptions ReadOptions(MemoryDatabaseOptions? options)
+        {
+            return (options ?? new MemoryDatabaseOptions()).GetReadOptions();
         }
 
         protected static TView ExtractTableData<T, TView>(Dictionary<string, (int offset, int count)> header, ReadOnlyMemory<byte> databaseBinary, MessagePackSerializerOptions options, string tableName, Func<T[], TView> createView)

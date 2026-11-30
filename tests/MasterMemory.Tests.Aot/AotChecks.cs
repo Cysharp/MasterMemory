@@ -63,13 +63,16 @@ namespace MasterMemory.AotTests
                 var plain = new MemoryDatabase(binary, options with { InternString = false }).MonsterTable;
                 Equal(false, ReferenceEquals(plain.FindByMonsterId(10).Note, plain.FindByMonsterId(20).Note), "not interned when InternString says so");
 
-                // each database has its own pool, unless the options say to share it
-                Equal(false, ReferenceEquals(interned.FindByMonsterId(10).Note, new MemoryDatabase(binary, options).MonsterTable.FindByMonsterId(10).Note), "a pool of its own");
-                var shared = options with { ShareInternedStrings = true };
-                Equal(true, ReferenceEquals(new MemoryDatabase(binary, shared).MonsterTable.FindByMonsterId(10).Note, new MemoryDatabase(binary, shared).MonsterTable.FindByMonsterId(20).Note), "a pool of the options");
+                // databases read with the same options share their strings, until the options let go of the pool;
+                // a database that is given no options has a pool of its own
+                var again = new MemoryDatabase(binary, options).MonsterTable;
+                Equal(true, ReferenceEquals(interned.FindByMonsterId(10).Note, again.FindByMonsterId(20).Note), "the pool of the options");
+                options.ClearInternedStrings();
+                Equal(false, ReferenceEquals(interned.FindByMonsterId(10).Note, new MemoryDatabase(binary, options).MonsterTable.FindByMonsterId(10).Note), "a new pool after ClearInternedStrings");
+                Equal(false, ReferenceEquals(new MemoryDatabase(binary).MonsterTable.FindByMonsterId(10).Note, new MemoryDatabase(binary).MonsterTable.FindByMonsterId(10).Note), "a pool of its own without options");
 
-                // a builder made from a database writes with the options the database was read with
-                Equal(true, ReferenceEquals(options, new MemoryDatabase(binary, options).ToDatabaseBuilder().Options), "the options go on to the builder");
+                // a builder made from a database writes the way the database was read
+                Equal(5, new MemoryDatabase(new MemoryDatabase(binary, options).ToDatabaseBuilder().Build(), options).MonsterTable.Count, "what the options said goes on to the builder");
             });
 
             checks.Run("compression: plugged in with the options, and missed when it is not", () =>

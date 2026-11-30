@@ -490,28 +490,28 @@ namespace MasterMemory.Tests
         {
             var db = new MemoryDatabase(GoldenData.ReadV3Binary(), GoldenData.Lz4);
 
-            // the builder of a database writes with the options the database was read with: here, compressed again
-            db.Options.ShouldBeSameAs(GoldenData.Lz4);
-            db.ToDatabaseBuilder().Options.ShouldBeSameAs(GoldenData.Lz4);
+            // the builder of a database writes the way the database was read: here, compressed again
             var compressed = db.ToDatabaseBuilder().Build();
             TableSerialization.LooksCompressed(ReadStoredTable(compressed, "people")).ShouldBeTrue();
             ShouldBeGoldenData(new MemoryDatabase(compressed, GoldenData.Lz4));
 
             // or with the options it is given
-            var plain = db.ToDatabaseBuilder(MemoryDatabaseOptions.Default).Build();
+            var plain = db.ToDatabaseBuilder(new MemoryDatabaseOptions()).Build();
             TableSerialization.LooksCompressed(ReadStoredTable(plain, "people")).ShouldBeFalse();
             ShouldBeGoldenData(new MemoryDatabase(plain));
             ShouldBeGoldenData(new MemoryDatabase(db.ToDatabaseBuilder(GoldenData.Jit).Build(), GoldenData.Jit));
 
-            // the options go on from one to the next: database, builder, database, builder
+            // what the options said goes on from one to the next: database, builder, database, builder
             var again = db.ToDatabaseBuilder().ToMemoryDatabase();
-            again.Options.ShouldBeSameAs(GoldenData.Lz4);
             TableSerialization.LooksCompressed(ReadStoredTable(again.ToDatabaseBuilder().Build(), "people")).ShouldBeTrue();
+            TableSerialization.LooksCompressed(ReadStoredTable(again.ToDatabaseBuilder().ToMemoryDatabase().ToDatabaseBuilder().Build(), "people")).ShouldBeTrue();
 
-            // with none given, the default ones
-            new MemoryDatabase(plain).Options.ShouldBeSameAs(MemoryDatabaseOptions.Default);
-            new DatabaseBuilder().Options.ShouldBeSameAs(MemoryDatabaseOptions.Default);
-            new DatabaseBuilder(null).ToMemoryDatabase().Options.ShouldBeSameAs(MemoryDatabaseOptions.Default);
+            // the formatters as well: a database read through the JIT chain is written through it
+            ShouldBeGoldenData(new MemoryDatabase(new MemoryDatabase(plain, GoldenData.Jit).ToDatabaseBuilder().Build(), GoldenData.Jit));
+
+            // with none given nothing is said, and a builder made from such a database writes the tables as they are
+            TableSerialization.LooksCompressed(ReadStoredTable(new MemoryDatabase(plain).ToDatabaseBuilder().Build(), "people")).ShouldBeFalse();
+            TableSerialization.LooksCompressed(ReadStoredTable(new DatabaseBuilder(null).Append(GoldenData.People()).ToMemoryDatabase().ToDatabaseBuilder().Build(), "people")).ShouldBeFalse();
         }
 
         // Strings are interned by MessagePack's StringInterningFormatterFactory, into a pool that is the database's
@@ -678,11 +678,12 @@ namespace MasterMemory.Tests
         [Fact]
         public void OptionsAreValues()
         {
-            MemoryDatabaseOptions.Default.InternString.ShouldBeTrue();
-            MemoryDatabaseOptions.Default.ShareInternedStrings.ShouldBeFalse();
-            MemoryDatabaseOptions.Default.FormatterFactory.ShouldBeNull();
-            MemoryDatabaseOptions.Default.MessageProcessor.ShouldBeNull();
-            new MemoryDatabaseOptions().ShouldBe(MemoryDatabaseOptions.Default);
+            var none = new MemoryDatabaseOptions();
+            none.InternString.ShouldBeTrue();
+            none.FormatterFactory.ShouldBeNull();
+            none.MessageProcessor.ShouldBeNull();
+            none.ShouldBe(new MemoryDatabaseOptions());
+            none.GetHashCode().ShouldBe(new MemoryDatabaseOptions().GetHashCode());
 
             var processor = new Lz4BlockProcessor();
             var used = new MemoryDatabaseOptions { MessageProcessor = processor };
@@ -691,7 +692,7 @@ namespace MasterMemory.Tests
 
             used.ShouldBe(new MemoryDatabaseOptions { MessageProcessor = processor });
             used.GetHashCode().ShouldBe(new MemoryDatabaseOptions { MessageProcessor = processor }.GetHashCode());
-            used.ShouldNotBe(MemoryDatabaseOptions.Default);
+            used.ShouldNotBe(none);
             (used with { InternString = false }).ShouldNotBe(used);
 
             // the copy has the processor and another factory, and reads with both
@@ -703,44 +704,124 @@ namespace MasterMemory.Tests
             Should.Throw<InvalidOperationException>(() => new MemoryDatabase(binary, used with { MessageProcessor = null }));
         }
 
-        // The pool of interned strings is each database's own by default, so that a database that is dropped takes its
-        // strings with it. Options that say ShareInternedStrings have one pool for every database read with them: a
-        // database that is loaded again has the string objects of the one before it.
+        // The pool of interned strings belongs to the options. Databases that are read with the same options share
+        // it: a database that is loaded again has the string objects of the one before it. Options that are kept keep
+        // the pool, until ClearInternedStrings lets go of it.
         [Fact]
-        public void InternedStringsAreSharedBetweenDatabasesWhenTheOptionsSaySo()
+        public void DatabasesReadWithTheSameOptionsShareTheirInternedStrings()
         {
             var name = Guid.NewGuid().ToString();
             var bin = new DatabaseBuilder().Append(new[] { new Sample { Id = 1, Age = 2, FirstName = name, LastName = name } }).Build();
             static string NameOf(MemoryDatabase db) => db.SampleTable.FindById(1).FirstName;
 
-            // by default: one object within a database, another in the next
-            var own = new MemoryDatabaseOptions();
-            NameOf(new MemoryDatabase(bin, own)).ShouldNotBeSameAs(NameOf(new MemoryDatabase(bin, own)));
-
-            var shared = new MemoryDatabaseOptions { ShareInternedStrings = true };
-            var first = new MemoryDatabase(bin, shared);
-            var second = new MemoryDatabase(bin, shared);
-            var fromSpan = new MemoryDatabase(new ReadOnlySpan<byte>(bin), shared);
+            var options = new MemoryDatabaseOptions();
+            var first = new MemoryDatabase(bin, options);
+            var second = new MemoryDatabase(bin, options);
+            var fromMemory = new MemoryDatabase(new ReadOnlyMemory<byte>(bin), options, maxDegreeOfParallelism: 2);
+            var fromSpan = new MemoryDatabase(new ReadOnlySpan<byte>(bin), options);
             NameOf(first).ShouldBe(name);
             NameOf(second).ShouldBeSameAs(NameOf(first));
+            NameOf(fromMemory).ShouldBeSameAs(NameOf(first));
             NameOf(fromSpan).ShouldBeSameAs(NameOf(first));
             second.SampleTable.FindById(1).LastName.ShouldBeSameAs(NameOf(first));
 
-            // the pool is of those options: others that say the same have their own
-            NameOf(new MemoryDatabase(bin, new MemoryDatabaseOptions { ShareInternedStrings = true })).ShouldNotBeSameAs(NameOf(first));
-            NameOf(new MemoryDatabase(bin, shared with { MessageProcessor = new Lz4BlockProcessor() })).ShouldNotBeSameAs(NameOf(first));
+            // the pool is of those options: others that say the same have their own, and so has a copy
+            NameOf(new MemoryDatabase(bin, new MemoryDatabaseOptions())).ShouldNotBeSameAs(NameOf(first));
+            NameOf(new MemoryDatabase(bin, options with { MessageProcessor = new Lz4BlockProcessor() })).ShouldNotBeSameAs(NameOf(first));
+            NameOf(new MemoryDatabase(bin, options with { })).ShouldNotBeSameAs(NameOf(first));
 
-            // databases loaded at the same time share it as well
+            // databases loaded at the same time end up with one pool as well
+            var fresh = new MemoryDatabaseOptions();
             var databases = new MemoryDatabase[8];
-            System.Threading.Tasks.Parallel.For(0, databases.Length, i => databases[i] = new MemoryDatabase(bin, shared, maxDegreeOfParallelism: 2));
+            System.Threading.Tasks.Parallel.For(0, databases.Length, i => databases[i] = new MemoryDatabase(bin, fresh, maxDegreeOfParallelism: 2));
             foreach (var database in databases)
             {
-                NameOf(database).ShouldBeSameAs(NameOf(first));
+                NameOf(database).ShouldBeSameAs(NameOf(databases[0]));
             }
 
             // nothing to share where nothing is interned
-            var plain = shared with { InternString = false };
+            var plain = options with { InternString = false };
             NameOf(new MemoryDatabase(bin, plain)).ShouldNotBeSameAs(NameOf(new MemoryDatabase(bin, plain)));
+        }
+
+        [Fact]
+        public void ClearInternedStringsLetsGoOfThePool()
+        {
+            var name = Guid.NewGuid().ToString();
+            var bin = new DatabaseBuilder().Append(new[] { new Sample { Id = 1, Age = 2, FirstName = name, LastName = name } }).Build();
+            static string NameOf(MemoryDatabase db) => db.SampleTable.FindById(1).FirstName;
+
+            var options = new MemoryDatabaseOptions();
+            var before = new MemoryDatabase(bin, options);
+            NameOf(new MemoryDatabase(bin, options)).ShouldBeSameAs(NameOf(before));
+
+            options.ClearInternedStrings();
+
+            // the database that was read keeps its strings; the next one starts a pool, which the ones after it share
+            NameOf(before).ShouldBe(name);
+            before.SampleTable.FindById(1).LastName.ShouldBeSameAs(NameOf(before));
+            var after = new MemoryDatabase(bin, options);
+            NameOf(after).ShouldBe(name);
+            NameOf(after).ShouldNotBeSameAs(NameOf(before));
+            after.SampleTable.FindById(1).LastName.ShouldBeSameAs(NameOf(after));
+            NameOf(new MemoryDatabase(bin, options)).ShouldBeSameAs(NameOf(after));
+
+            // with nothing in the pool, and where nothing is interned, there is nothing to let go of
+            options.ClearInternedStrings();
+            options.ClearInternedStrings();
+            new MemoryDatabaseOptions().ClearInternedStrings();
+            var plain = new MemoryDatabaseOptions { InternString = false };
+            plain.ClearInternedStrings();
+            NameOf(new MemoryDatabase(bin, plain)).ShouldBe(name);
+
+            // the options still say the same, and write the same
+            options.ShouldBe(new MemoryDatabaseOptions());
+            new DatabaseBuilder(options).Append(new[] { new Sample { Id = 1, Age = 2, FirstName = name, LastName = name } }).Build().ShouldBe(bin);
+        }
+
+        // A database that is given no options has options made for it, and with them a pool that nothing else uses.
+        [Fact]
+        public void ADatabaseWithoutOptionsHasAPoolOfItsOwn()
+        {
+            var name = Guid.NewGuid().ToString();
+            var bin = new DatabaseBuilder().Append(new[] { new Sample { Id = 1, Age = 2, FirstName = name, LastName = name } }).Build();
+            static string NameOf(MemoryDatabase db) => db.SampleTable.FindById(1).FirstName;
+
+            var one = new MemoryDatabase(bin);
+            one.SampleTable.FindById(1).LastName.ShouldBeSameAs(NameOf(one));
+            NameOf(new MemoryDatabase(bin)).ShouldNotBeSameAs(NameOf(one));
+            NameOf(new MemoryDatabase(new ReadOnlySpan<byte>(bin))).ShouldNotBeSameAs(NameOf(one));
+            NameOf(new MemoryDatabase(bin, null, 2)).ShouldNotBeSameAs(NameOf(one));
+        }
+
+        // A database holds on to nothing of the options it was read with, and neither does a builder: what they keep
+        // is what the options said. Options that the application does not keep are collected once the database is
+        // loaded, and their pool with them, while the database and a builder made from it live on.
+        [Fact]
+        public void ADatabaseDoesNotKeepItsOptionsAlive()
+        {
+            var (database, builder, options, pool) = LoadWithOptionsThatAreNotKept(GoldenData.CreateBuilder().Build());
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+
+            options.IsAlive.ShouldBeFalse("the options");
+            pool.IsAlive.ShouldBeFalse("what the options read with: the resolver that has the interning factory, and so the pool");
+
+            // and what the options said is still there: the builder of the database writes compressed
+            ShouldBeGoldenData(database);
+            TableSerialization.LooksCompressed(ReadStoredTable(database.ToDatabaseBuilder().Build(), "people")).ShouldBeTrue();
+            TableSerialization.LooksCompressed(ReadStoredTable(builder.Build(), "people")).ShouldBeTrue();
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static (MemoryDatabase database, DatabaseBuilder builder, WeakReference options, WeakReference pool) LoadWithOptionsThatAreNotKept(byte[] binary)
+        {
+            var options = new MemoryDatabaseOptions { MessageProcessor = new Lz4BlockProcessor() };
+            var database = new MemoryDatabase(binary, options, maxDegreeOfParallelism: 2);
+            var builder = new DatabaseBuilder(options).Append(GoldenData.People());
+            return (database, builder, new WeakReference(options), new WeakReference(options.GetReadOptions()));
         }
         // Databases that are loaded at the same time each have a pool of their own: a string is one object within each
         // of them, and they neither share strings nor wait for one another.

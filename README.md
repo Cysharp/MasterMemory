@@ -360,32 +360,33 @@ MemoryDatabase/RangeView
 ---
 In default, `MemoryDatabase` do all string data automatically interning(see: [Wikipedia/String interning](https://en.wikipedia.org/wiki/String_interning)). If multiple same string value exists in database(ex: "goblin","goblin", "goblin", "goblin", "goblin"....), standard database creates string value per query or store multiple same values. But MasterMemory stores single string value reference, it can save much memory if data is denormalized.
 
-The strings are interned per database: a string is one object within a database, wherever it occurs (in two rows, in two tables). The pool that finds it is made for the load and gone with it, so nothing but the database keeps its strings alive, and a database that is dropped takes them with it. Interning is done by [MessagePack for C#'s `StringInterningFormatterFactory`](https://github.com/MessagePack-CSharp/MessagePack-CSharp); on .NET 9 and later a string the pool already has is found by its characters and not allocated a second time, so interning also makes loading a database with repeated values cheaper.
+A string is one object wherever it occurs: in two rows, in two tables, and in two databases that are read with the same options. The pool that finds a string that was read before belongs to the `MemoryDatabaseOptions` (see below), so every database read with them goes through it: master data that is loaded again while the application runs gets the string objects of the database before it, for every string that did not change. The pool keeps its strings alive as long as the options are, also when no database has them any more; `options.ClearInternedStrings()` lets go of the pool (the databases keep their strings, and the next database starts a new one). A database does not hold on to the options it was read with, so options that you do not keep are collected once the database is loaded, and the pool with them. That is what happens to a database that is read without options, `new MemoryDatabase(bin)`: it has a pool of its own, nothing but the database keeps its strings alive, and a database that is dropped takes them with it. Interning is done by [MessagePack for C#'s `StringInterningFormatterFactory`](https://github.com/MessagePack-CSharp/MessagePack-CSharp); on .NET 9 and later a string the pool already has is found by its characters and not allocated a second time, so interning also makes loading a database with repeated values cheaper.
 
-How a database is read is said by `MemoryDatabaseOptions`, which is optional: `new MemoryDatabase(bin)` reads with `MemoryDatabaseOptions.Default`.
+How a database is read is said by `MemoryDatabaseOptions`, which is optional: `new MemoryDatabase(bin)` reads with options that say nothing, `new MemoryDatabaseOptions()`, made for that database.
 
 ```csharp
 public sealed record MemoryDatabaseOptions
 {
     public bool InternString { get; init; } = true;
-    public bool ShareInternedStrings { get; init; } = false;
     public MessagePackFormatterFactory? FormatterFactory { get; init; } = null;   // null: MessagePackFormatterFactory.DefaultAot
     public MessagePackMessageProcessor? MessageProcessor { get; init; } = null;   // null: the tables are not compressed
+
+    public void ClearInternedStrings();
 }
 
 // make the options once, and give the same ones to the database and to the builder
-static readonly MemoryDatabaseOptions options = new MemoryDatabaseOptions { InternString = false };
+static readonly MemoryDatabaseOptions options = new MemoryDatabaseOptions();
 
 var db = new MemoryDatabase(bin, options);
 var builder = new DatabaseBuilder(options);
 ```
 
 * `InternString`: if you want to disable automatically interning, set it to false.
-* `ShareInternedStrings`: by default each database has a pool of its own, as said above. Set to true, the pool is the options' own, and every database that is read with those options shares it: a database that is loaded again while the application runs (master data that is reloaded) gets the string objects of the one before it for every string that did not change. In return a string stays alive as long as the options do, also when no database has it any more.
+* `ClearInternedStrings()` lets go of the pool of interned strings, see above.
 * `FormatterFactory` supplies the formatters of the table types and their members. The default is `MessagePackFormatterFactory.DefaultAot` (source-generated and built-in formatters only, the same on the JIT as under IL2CPP and Native AOT); give `MessagePackFormatterFactory.Default` for types that only the reflection-based formatters can serve, or your own chain for custom formatters. Interning works with any of them: MasterMemory puts it in front of the factory you give.
 * `MessageProcessor` is what the tables are compressed with; the default leaves them as they are, see "Compression".
 
-The options hold what MessagePack has made for the formatters, which is why they are worth making once and keeping: a second builder with the same options does not make it again, and neither does a second database where strings are not interned or the pool is shared (a pool of its own is made for each database, and the formatters with it, which costs a kilobyte or two). A changed copy is made with `with` (`options with { MessageProcessor = lz4 }`) and starts on its own. `db.Options` and `builder.Options` are the options a database or a builder has.
+The options hold what MessagePack has made for the formatters, and the pool of interned strings, which is why they are worth making once and keeping: a second database or builder with the same options makes neither again. A changed copy is made with `with` (`options with { MessageProcessor = lz4 }`) and starts on its own, with a pool of its own.
 
 `MemoryDatabase(byte[] databaseBinary, MemoryDatabaseOptions options = null, int maxDegreeOfParallelism = 1)`.
 
@@ -532,7 +533,7 @@ var newBinary = builder.Build(); // or use WriteToStream
 * `AddOrReplace` and `Remove***` are generated for tables whose primary key is unique. `AddOrReplace` takes its rows in order: of two rows with one key, the later one stays.
 * `Remove***` takes a composite key as a tuple: `builder.RemoveSkill((1, 2), (3, 1))`.
 * A change is one pass over the rows of its table. The indexes of a changed table are built when a database is made from the builder, once, however many changes there were.
-* A builder from `ToDatabaseBuilder` writes with the options the database was read with (`db.Options`): the same formatters, and compressed if the database was. `db.ToDatabaseBuilder(options)` writes with others.
+* A builder from `ToDatabaseBuilder` writes the way the database was read: with the same formatters, and compressed if the database was. `db.ToDatabaseBuilder(options)` writes with other options.
 
 MemoryDatabase's reference can use as snapshot.
 
@@ -953,7 +954,7 @@ var db = new MemoryDatabase(bin, options);
 * A database is read with the processor it was written with, which is what giving the same options to both sees to. A compressed database read without one throws an `InvalidOperationException` that names the table and says what to pass. The other way round works: a processor leaves a table that is not compressed as it is, so a database that is given the processor reads both
 * `Lz4BlockProcessor` writes what MasterMemory v3 wrote, so this is also how a database built by v3 is read, see "v3 -> v4 migration"
 * `new Lz4BlockProcessor()` refuses a table that says it decompresses to more than 64 MB, which guards against data from outside. Master data is your own: `new Lz4BlockProcessor(maxDecompressedSize)` raises the limit for a table that is larger
-* A builder made by `db.ToDatabaseBuilder()` writes with the options the database was read with, so a database that was read with a processor is written compressed again. `db.ToDatabaseBuilder(MemoryDatabaseOptions.Default)` writes it as it is
+* A builder made by `db.ToDatabaseBuilder()` writes with the options the database was read with, so a database that was read with a processor is written compressed again. `db.ToDatabaseBuilder(new MemoryDatabaseOptions())` writes it as it is
 * `TableInfo.DumpAsJson(options)` shows a compressed table
 * `MessagePack.LZ4` uses the native libraries of [NativeCompressions](https://github.com/Cysharp/NativeCompressions); see its supported platforms, and "Getting Started(Unity)" for Unity
 
@@ -1046,7 +1047,7 @@ MasterMemory v4 runs on [MessagePack for C# v4](https://github.com/MessagePack-C
 * **A view is not an `IEnumerable<T>`**: `RangeView<T>` and `ReverseRangeView<T>` no longer implement `IReadOnlyList<T>` and `IList<T>`, so LINQ on the result of a lookup does not compile, and neither does passing a view where an `IEnumerable<T>` is taken. Write `AsReadOnlyList()` there: `FindByGender(Gender.Female).Where(...)` becomes `FindByGender(Gender.Female).AsReadOnlyList().Where(...)`. The compiler points at each place, though what it says is only that `Where` is not found. Until v3 every such place boxed the view; now the ones that are left are the ones written out. `foreach`, the indexer, `Count`, `First`/`Last`, `FirstOrDefault()`, `ToArray()`, `Contains`, `IndexOf` and `CopyTo` are members of the views and are unchanged
 * `MemoryDatabase` is also read from a `ReadOnlyMemory<byte>` and from a `ReadOnlySpan<byte>`, and so is `GetTableInfo` from a span; see "MemoryDatabase/RangeView". `new MemoryDatabase(bytes)` with a `byte[]` is unchanged. An `ArraySegment<byte>` converts to both and has to say which: `segment.AsMemory()` or `segment.AsSpan()`
 * The constructor of `MemoryDatabase` that took every table as a parameter (`new MemoryDatabase(itemTable, personTable, ...)`) is gone; a database from rows is made by `DatabaseBuilder.ToMemoryDatabase()`. With hundreds of tables that constructor had hundreds of parameters
-* Strings are interned by MessagePack for C#'s `StringInterningFormatterFactory`, into a pool of the database that is being loaded, and no longer with `string.Intern`. Within a database a string is one object as before. What changed: the strings are not in the runtime's intern pool (`string.IsInterned` says no, and a string of a database is not the same object as an equal literal in your code), two databases do not share their strings, and the strings of a database that is dropped are collected, where they used to stay for the life of the process. A pool that several databases share is there again for those who ask for it, `ShareInternedStrings` of `MemoryDatabaseOptions`: it is the pool of those options and lives as long as they do
+* Strings are interned by MessagePack for C#'s `StringInterningFormatterFactory`, into a pool that belongs to the `MemoryDatabaseOptions` a database is read with, and no longer with `string.Intern`. Within a database a string is one object as before. What changed: the strings are not in the runtime's intern pool (`string.IsInterned` says no, and a string of a database is not the same object as an equal literal in your code); databases share their strings when they are read with the same options and not otherwise, so two databases that are each read without options do not; and the strings of a database that is dropped are collected once the pool is gone, which it is right after the load for a database read without options, and after `options.ClearInternedStrings()` or once the options themselves are collected for one read with options (a database does not keep its options alive). They used to stay for the life of the process
 * MasterMemory is compatible with trimming and Native AOT and says so (`IsAotCompatible`), see "Native AOT". `AppendDynamic` no longer finds `Append` by reflection and no longer converts the rows with `Convert.ChangeType`: a row has to be an instance of the row type, which is what an importer makes
 * The symbols `DISABLE_MASTERMEMORY_METADATABASE` and `DISABLE_MASTERMEMORY_VALIDATOR` are no longer read: the generated code has no `#if` in it. Set `GenerateMetaDatabase = false` and `GenerateValidator = false` in `[MasterMemoryGeneratorOptions]` instead, see "Optimization" for one build among several. A project that still defines one of the symbols builds as before, with that code generated, and gets the warning `MAM012` for it
 * The attributes (`[MemoryTable]`, `[PrimaryKey]`, `[SecondaryKey]`, `[NonUnique]`, `[StringComparisonOption]`) are in the `MasterMemory` package itself, in the same namespace. `MasterMemory.Annotations` is kept as a shim that has no types of its own and type-forwards to `MasterMemory`, so an assembly compiled against the v3 one keeps working; it depends on `MasterMemory` now, the other way round from v3. Reference `MasterMemory` alone in new projects, and drop a `MasterMemory.Annotations` reference where you have one

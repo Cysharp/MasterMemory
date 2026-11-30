@@ -9,7 +9,13 @@ using System.Runtime.CompilerServices;
 //    PrefixClassName = "")]
 
 // to create database, use DatabaseBuilder and Append method.
-var builder = new DatabaseBuilder();
+
+
+var options = new MasterMemory.MemoryDatabaseOptions();
+
+
+
+var builder = new DatabaseBuilder(options);
 builder.Append(new Person[]
 {
     new (){ PersonId = 0, Age = 13, Gender = Gender.Male,   Name = "Dana Terry" },
@@ -28,7 +34,7 @@ builder.Append(new Person[]
 byte[] data = builder.Build();
 
 
-var db = new MemoryDatabase(data);
+var db = new MemoryDatabase(data, options);
 
 // .PersonTable.FindByPersonId is fully typed by code-generation.
 Person person = db.PersonTable.FindByPersonId(5);
