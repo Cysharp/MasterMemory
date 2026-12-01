@@ -43,16 +43,26 @@ internal abstract record KeyBase
     public EquatableArray<KeyProperty> Properties { get; init; } = new EquatableArray<KeyProperty>([]);
     public abstract string SelectorName { get; }
     public abstract string TableName { get; }
+    // the keys of the rows of the index, in an array beside them, where the index has one
+    public abstract string KeysName { get; }
     public abstract bool IsPrimary { get; }
     // PrimaryIndex, SecondaryIndex0, ...: what the types generated for the key are named after
     public abstract string IndexName { get; }
 
-    // the key of a lookup, as the searches take it
+    // the key of a lookup, as the searches take it: compared to the keys of the index where it has them in an array,
+    // and to its rows where it does not
     public string ComparableName => IndexName + "Comparable";
+    // the key of a lookup compared to a row, for an index that has both ways (see TableEmitter.KeyAccess)
+    public string RowComparableName => IndexName + "RowComparable";
     // the order of the key, as the sorts take it, when one is generated for it
     public string KeyComparerName => IndexName + "KeyComparer";
 
     public bool IsComposite => Properties.Length != 1;
+
+    // Whether the keys of the index can lie in an array of their own: a key that holds no reference. Searching such an
+    // array reads memory that lies together; a string key would be a reference in the array, and the comparison would
+    // still read the string wherever it is, for the memory of one more reference a row.
+    public bool CanHaveKeyArray => Properties.All(x => x.IsUnmanaged);
 
     // A comparer is generated for a composite key, and for an enum key. The default comparer of an enum boxes both
     // values on every comparison under Mono and IL2CPP (it goes through the non-generic IComparable), and the default
@@ -137,6 +147,7 @@ internal sealed record PrimaryKey : KeyBase
 {
     public override string SelectorName => "primaryIndexSelector";
     public override string TableName => "data";
+    public override string KeysName => "primaryIndexKeys";
     public override bool IsPrimary => true;
     public override string IndexName => "PrimaryIndex";
 }
@@ -146,6 +157,7 @@ internal sealed record SecondaryKey : KeyBase
     public int IndexNo { get; init; }
     public override string SelectorName => $"secondaryIndex{IndexNo}Selector";
     public override string TableName => $"secondaryIndex{IndexNo}";
+    public override string KeysName => $"secondaryIndex{IndexNo}Keys";
     public override bool IsPrimary => false;
     public override string IndexName => $"SecondaryIndex{IndexNo}";
 }
@@ -179,6 +191,8 @@ internal sealed record KeyProperty
     public bool IsNullableEnum { get; init; }
     // the member name of System.StringComparison from [StringComparisonOption]; null when there is none
     public string? StringComparison { get; init; }
+    // a value type that holds no reference, at any depth: a number, an enum, a DateTime, a Guid, a nullable of those
+    public bool IsUnmanaged { get; init; }
 
     // the integers a lookup compares with < and > directly
     public bool IsComparableNumberType => Kind == KeyTypeKind.Integer32 || Kind == KeyTypeKind.Integer64;

@@ -18,6 +18,10 @@ namespace MasterMemory
         /// 30,000, 1.3 times at 100,000, and two to three times slower from 300,000 rows on, where the jumps let the
         /// processor load the next row ahead of time. The switch is set well below that crossing, since a device with
         /// smaller caches reaches it earlier.
+        /// Those numbers are of a search in the rows. In an array of keys, looked up in a loop, the search without
+        /// jumps is 1.5 to 2.6 times faster up to 100,000 keys and a quarter slower at 1,000,000; where every lookup
+        /// lands in another table, and the caches have little of it, it is a sixth to a quarter slower at every size.
+        /// One switch serves both.
         /// </summary>
         protected const int BranchlessSearchMaxLength = 32768;
 
@@ -89,13 +93,33 @@ namespace MasterMemory
         static TElement[] CloneAndSortBy<TKey, TComparer>(TElement[] rows, Func<TElement, TKey> keySelector, TComparer comparer, ref int[]? sortBuffer)
             where TComparer : IComparer<TKey>
         {
+            return StableSort.Sort(rows, KeysOf(rows, keySelector), comparer, ref sortBuffer);
+        }
+
+        /// <summary>
+        /// A secondary index with the keys of its rows beside them: <paramref name="keys"/>[i] is the key of the
+        /// row i of the index. The lookups of the index then search the keys, which lie one after another in memory,
+        /// and read a row only once it is found; searching the rows reads one object for every step, each wherever it
+        /// is in memory. The sort has the keys already, so what the array costs is its memory.
+        /// </summary>
+        protected TElement[] CloneAndSortBy<TKey, TComparer>(Func<TElement, TKey> indexSelector, TComparer comparer, ref int[]? sortBuffer, out TKey[] keys)
+            where TComparer : IComparer<TKey>
+        {
+            return StableSort.Sort(data, KeysOf(data, indexSelector), comparer, ref sortBuffer, out keys);
+        }
+
+        /// <summary>
+        /// The key of every row, in the order of the rows: what the lookups of a primary index search in, where it
+        /// has its keys in an array.
+        /// </summary>
+        static protected TKey[] KeysOf<TKey>(TElement[] rows, Func<TElement, TKey> keySelector)
+        {
             var keys = new TKey[rows.Length];
             for (int i = 0; i < rows.Length; i++)
             {
                 keys[i] = keySelector(rows[i]);
             }
-
-            return StableSort.Sort(rows, keys, comparer, ref sortBuffer);
+            return keys;
         }
 
         static protected TElement ThrowKeyNotFound<TKey>(TKey key)
@@ -103,29 +127,31 @@ namespace MasterMemory
             throw new KeyNotFoundException("DataType: " + typeof(TElement).FullName + ", Key: " + key?.ToString());
         }
 
-        // Unique, by a key that compares itself to a row (the generated code declares one struct per such key)
+        // An index is searched by a key that compares itself to what the index is searched in (the generated code
+        // declares one struct per key): the rows of the index, or the keys of those rows where the index has them in an
+        // array of their own. The searches below that take rows and keys return the rows the keys were found at.
 
         /// <summary>
-        /// The index of the row <paramref name="comparable"/> compares equal to, negative when there is none.
-        /// A binary search with a conditional jump per step: the better choice for a large table.
+        /// The index of the row, or of the key, <paramref name="comparable"/> compares equal to, negative when there
+        /// is none. A binary search with a conditional jump per step: the better choice for a large table.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)] // a forwarding call: the search itself is not inlined
-        static protected int FindIndexByBinarySearch<TComparable>(TElement[] indexArray, TComparable comparable)
-            where TComparable : struct, IComparable<TElement>
+        static protected int FindIndexByBinarySearch<T, TComparable>(T[] rowsOrKeys, TComparable comparable)
+            where TComparable : struct, IComparable<T>
         {
-            return BinarySearch.Find(indexArray, comparable);
+            return BinarySearch.Find(rowsOrKeys, comparable);
         }
 
         /// <summary>
-        /// The index of the row <paramref name="comparable"/> compares equal to, negative when there is none.
-        /// A search that halves its range without a conditional jump, at every size: the better choice up to
+        /// The index of the row, or of the key, <paramref name="comparable"/> compares equal to, negative when there
+        /// is none. A search that halves its range without a conditional jump, at every size: the better choice up to
         /// <see cref="BranchlessSearchMaxLength"/> rows, and the caller's to make.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)] // a forwarding call: the search itself is not inlined
-        static protected int FindIndexByBranchlessSearch<TComparable>(TElement[] indexArray, TComparable comparable)
-            where TComparable : struct, IBranchlessComparable<TElement>
+        static protected int FindIndexByBranchlessSearch<T, TComparable>(T[] rowsOrKeys, TComparable comparable)
+            where TComparable : struct, IBranchlessComparable<T>
         {
-            return BinarySearch.FindBranchless(indexArray, comparable);
+            return BinarySearch.FindBranchless(rowsOrKeys, comparable);
         }
 
         /// <summary>
@@ -136,9 +162,16 @@ namespace MasterMemory
         static protected TElement? FindUniqueClosestCore<TComparable>(TElement[] indexArray, TComparable comparable, bool selectLower)
             where TComparable : struct, IComparable<TElement>
         {
-            // FindClosest answers -1 below the first row and indexArray.Length above the last
-            var index = BinarySearch.FindClosest(indexArray, comparable, selectLower);
-            return ((uint)index < (uint)indexArray.Length) ? indexArray[index] : default(TElement);
+            return FindUniqueClosestCore(indexArray, indexArray, comparable, selectLower);
+        }
+
+        /// <summary>The same, searched in the keys of the rows: keys[i] is the key of rows[i].</summary>
+        static protected TElement? FindUniqueClosestCore<TKey, TComparable>(TElement[] rows, TKey[] keys, TComparable comparable, bool selectLower)
+            where TComparable : struct, IComparable<TKey>
+        {
+            // FindClosest answers -1 below the first key and keys.Length above the last
+            var index = BinarySearch.FindClosest(keys, comparable, selectLower);
+            return ((uint)index < (uint)rows.Length) ? rows[index] : default(TElement);
         }
 
         /// <summary>
@@ -148,13 +181,20 @@ namespace MasterMemory
         static protected RangeView<TElement> FindUniqueRangeCore<TComparable>(TElement[] indexArray, TComparable min, TComparable max)
             where TComparable : struct, IComparable<TElement>
         {
-            var lo = BinarySearch.FindClosest(indexArray, min, false);
-            var hi = BinarySearch.FindClosest(indexArray, max, true);
+            return FindUniqueRangeCore(indexArray, indexArray, min, max);
+        }
+
+        /// <summary>The same, searched in the keys of the rows: keys[i] is the key of rows[i].</summary>
+        static protected RangeView<TElement> FindUniqueRangeCore<TKey, TComparable>(TElement[] rows, TKey[] keys, TComparable min, TComparable max)
+            where TComparable : struct, IComparable<TKey>
+        {
+            var lo = BinarySearch.FindClosest(keys, min, false);
+            var hi = BinarySearch.FindClosest(keys, max, true);
 
             if ( lo == -1 ) lo = 0;
-            if ( hi == indexArray.Length ) hi -= 1;
+            if ( hi == keys.Length ) hi -= 1;
 
-            return RangeView<TElement>.FromBounds(indexArray, lo, hi);
+            return RangeView<TElement>.FromBounds(rows, lo, hi);
         }
 
         // Many
@@ -162,24 +202,34 @@ namespace MasterMemory
         static protected RangeView<TElement> FindManyCore<TComparable>(TElement[] indexKeys, TComparable comparable)
             where TComparable : struct, IComparable<TElement>
         {
-            var lo = BinarySearch.LowerBound(indexKeys, comparable);
-            if (lo == -1) return RangeView<TElement>.Empty;
-
-            var hi = BinarySearch.UpperBound(indexKeys, comparable);
-            if (hi == -1) return RangeView<TElement>.Empty;
-
-            return RangeView<TElement>.FromBounds(indexKeys, lo, hi);
+            return FindManyCore(indexKeys, indexKeys, comparable);
         }
 
         /// <summary>
-        /// The index <see cref="FindUniqueClosestCore"/> reads its row at. For a key several rows share, the generated
-        /// code takes the key of the row found here and asks <see cref="FindManyCore"/> for all of its rows.
+        /// Every row <paramref name="comparable"/> compares equal to the key of, searched in the keys of the rows:
+        /// keys[i] is the key of rows[i].
+        /// </summary>
+        static protected RangeView<TElement> FindManyCore<TKey, TComparable>(TElement[] rows, TKey[] keys, TComparable comparable)
+            where TComparable : struct, IComparable<TKey>
+        {
+            var lo = BinarySearch.LowerBound(keys, comparable);
+            if (lo == -1) return RangeView<TElement>.Empty;
+
+            var hi = BinarySearch.UpperBound(keys, comparable);
+            if (hi == -1) return RangeView<TElement>.Empty;
+
+            return RangeView<TElement>.FromBounds(rows, lo, hi);
+        }
+
+        /// <summary>
+        /// The index FindUniqueClosestCore reads its row at. For a key several rows share, the generated code takes
+        /// the key found here and asks FindManyCore for all of its rows.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)] // a forwarding call: the search itself is not inlined
-        static protected int FindClosestIndex<TComparable>(TElement[] indexArray, TComparable comparable, bool selectLower)
-            where TComparable : struct, IComparable<TElement>
+        static protected int FindClosestIndex<T, TComparable>(T[] rowsOrKeys, TComparable comparable, bool selectLower)
+            where TComparable : struct, IComparable<T>
         {
-            return BinarySearch.FindClosest(indexArray, comparable, selectLower);
+            return BinarySearch.FindClosest(rowsOrKeys, comparable, selectLower);
         }
 
         /// <summary>
@@ -189,23 +239,30 @@ namespace MasterMemory
         static protected RangeView<TElement> FindManyRangeCore<TComparable>(TElement[] indexArray, TComparable min, TComparable max)
             where TComparable : struct, IComparable<TElement>
         {
+            return FindManyRangeCore(indexArray, indexArray, min, max);
+        }
+
+        /// <summary>The same, searched in the keys of the rows: keys[i] is the key of rows[i].</summary>
+        static protected RangeView<TElement> FindManyRangeCore<TKey, TComparable>(TElement[] rows, TKey[] keys, TComparable min, TComparable max)
+            where TComparable : struct, IComparable<TKey>
+        {
             //... want lo to be the lowest  index of the values >= than min.
             //... lo should be in the range [0,arraylength]
 
-            var lo = BinarySearch.LowerBoundClosest(indexArray, min);
+            var lo = BinarySearch.LowerBoundClosest(keys, min);
 
             //... want hi to be the highest index of the values <= than max
             //... hi should be in the range [-1,arraylength-1]
 
-            var hi = BinarySearch.UpperBoundClosest(indexArray, max);
+            var hi = BinarySearch.UpperBoundClosest(keys, max);
 
             Debug.Assert( lo >= 0 );
-            Debug.Assert( hi < indexArray.Length );
+            Debug.Assert( hi < keys.Length );
 
             if ( hi < lo )
                return RangeView<TElement>.Empty;
 
-            return RangeView<TElement>.FromBounds(indexArray, lo, hi);
+            return RangeView<TElement>.FromBounds(rows, lo, hi);
         }
     }
 }

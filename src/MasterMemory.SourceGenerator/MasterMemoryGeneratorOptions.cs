@@ -3,9 +3,9 @@
 
 namespace MasterMemory.SourceGenerator;
 
-// The two Omit* members are the reverse of the attribute's Generate* properties, so that default(MasterMemoryGeneratorOptions),
-// which stands for "no attribute", generates everything.
-readonly record struct MasterMemoryGeneratorOptions(string? Namespace, string PrefixClassName, bool OmitMetaDatabase, bool OmitValidator)
+// The Omit* members are the reverse of the attribute's properties, so that default(MasterMemoryGeneratorOptions),
+// which stands for "no attribute", is the attribute's defaults: everything generated, memory not reduced.
+readonly record struct MasterMemoryGeneratorOptions(string? Namespace, string PrefixClassName, bool OmitMetaDatabase, bool OmitValidator, bool ReduceMemoryUsage)
 {
     public const string GenerateMetaDatabase = nameof(GenerateMetaDatabase);
     public const string GenerateValidator = nameof(GenerateValidator);
@@ -18,8 +18,9 @@ readonly record struct MasterMemoryGeneratorOptions(string? Namespace, string Pr
         var prefix = args.FirstOrDefault(x => x.Key == nameof(PrefixClassName)).Value.Value as string ?? "";
         var generateMetaDatabase = args.FirstOrDefault(x => x.Key == GenerateMetaDatabase).Value.Value as bool? ?? null;
         var generateValidator = args.FirstOrDefault(x => x.Key == GenerateValidator).Value.Value as bool? ?? null;
+        var reduceMemoryUsage = args.FirstOrDefault(x => x.Key == nameof(ReduceMemoryUsage)).Value.Value as bool? ?? false;
 
-        return new MasterMemoryGeneratorOptions(ns, prefix, OmitMetaDatabase: !(generateMetaDatabase ?? true), OmitValidator: !(generateValidator ?? true));
+        return new MasterMemoryGeneratorOptions(ns, prefix, OmitMetaDatabase: !(generateMetaDatabase ?? true), OmitValidator: !(generateValidator ?? true), ReduceMemoryUsage: reduceMemoryUsage);
     }
 
     public static void EmitAttribute(IncrementalGeneratorPostInitializationContext context)
@@ -57,6 +58,18 @@ namespace MasterMemory
         /// validated, to make the generated code smaller.
         /// </summary>
         public bool GenerateValidator { get; set; } = true;
+
+        /// <summary>
+        /// Makes the tables take less memory, at the cost of slower lookups. The default is false. Set it to true
+        /// where memory matters more than the speed of lookups.
+        /// What it does today: an index whose key holds no reference (a number, an enum, a DateTime, a Guid, and a
+        /// composite key of those; not a string) keeps the keys of its rows in an array beside them by default. A
+        /// lookup searches the keys, which lie together in memory, and reads a row only once it is found: several
+        /// times faster where the rows are not in the processor's caches. The array is the size of the key for every
+        /// row of the index, 4 bytes for an int. With this set, no index has such an array, and a lookup reads the
+        /// key out of a row at every step of its search.
+        /// </summary>
+        public bool ReduceMemoryUsage { get; set; } = false;
     }
 }
 """);

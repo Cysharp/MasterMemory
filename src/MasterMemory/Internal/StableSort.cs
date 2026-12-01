@@ -177,5 +177,34 @@ namespace MasterMemory.Internal
             }
             return sorted;
         }
+
+        /// <summary>
+        /// The same, and the keys in that order too: sortedKeys[i] is the key of the row i of the result. It is
+        /// <paramref name="keys"/> itself when the keys are in order as they are, and a new array when they are not.
+        /// </summary>
+        public static TRow[] Sort<TRow, TKey, TComparer>(TRow[] rows, TKey[] keys, TComparer comparer, ref int[]? buffer, out TKey[] sortedKeys)
+            where TComparer : IComparer<TKey>
+        {
+            var sorted = new TRow[rows.Length];
+            var first = Positions(keys, comparer, ref buffer);
+            if (first < 0)
+            {
+                Array.Copy(rows, sorted, rows.Length);
+                sortedKeys = keys;
+            }
+            else
+            {
+                var positions = buffer!;
+                var inOrder = new TKey[keys.Length];
+                for (var i = 0; i < sorted.Length; i++)
+                {
+                    var position = positions[first + i];
+                    sorted[i] = rows[position];
+                    inOrder[i] = keys[position];
+                }
+                sortedKeys = inOrder;
+            }
+            return sorted;
+        }
     }
 }

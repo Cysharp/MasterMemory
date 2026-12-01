@@ -283,6 +283,7 @@ internal static class TableParser
             EnumUnderlyingType = enumUnderlyingType,
             IsNullableEnum = isNullableEnum && enumUnderlyingType != null,
             StringComparison = stringComparison,
+            IsUnmanaged = type.IsUnmanagedType,
         };
     }
 

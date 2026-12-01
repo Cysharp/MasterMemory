@@ -7,22 +7,45 @@ namespace MasterMemory.GeneratorCore;
 /// FindClosest / FindRange methods of every key, the uniqueness validation and the metadata of the table.
 /// </summary>
 /// <remarks>
-/// Every lookup goes through a struct declared per key that compares the key to a row. The searches are TableBase's and
-/// take that struct as a type argument (the shape of SpanHelpers.BinarySearch in the BCL), so the comparison of each key
-/// is compiled into the search: no selector delegate, no IComparer, no tuple built per probe. What the struct compares
-/// with is exactly what the index was sorted with (KeyBase.BuildComparer), member by member: for a composite key both
-/// are written here from the same expression (CompareExpression), so they cannot drift apart.
+/// Every lookup goes through a struct declared per key that compares the key to what the index is searched in: a row,
+/// or the key of a row (see <see cref="KeyAccess"/>). The searches are TableBase's and take that struct as a type
+/// argument (the shape of SpanHelpers.BinarySearch in the BCL), so the comparison of each key is compiled into the
+/// search: no selector delegate, no IComparer, no tuple built per probe. What the struct compares with is exactly what
+/// the index was sorted with (KeyBase.BuildComparer), member by member: for a composite key both are written here from
+/// the same expression (CompareExpression), so they cannot drift apart.
 /// </remarks>
 static class TableEmitter
 {
     const string AggressiveInlining = "[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]";
 
-    public static string Emit(string @namespace, GenerationContext table, bool hasMaybeNullWhen, bool generateMetaDatabase, bool generateValidator)
+    /// <summary>What the lookups of an index search in.</summary>
+    enum KeyAccess
+    {
+        // The rows: the key is read out of a row at every step of a search, one object after another, each wherever
+        // it is in memory. A key with a string in it, and every key when ReduceMemoryUsage is set.
+        Rows,
+        // The keys of the rows, in an array beside them: the steps of a search read memory that lies together, and a
+        // row is read only once it is found. What it costs is the array, the size of the key for every row.
+        Keys,
+        // A unique primary key of one integer. When its values run without a gap a row is at (key - first key) and
+        // found without a search: the table then has no key array, which would be memory for nothing, and what is left
+        // to search for is searched in the rows. With gaps it has the array, as Keys.
+        KeysOrRows,
+    }
+
+    static KeyAccess AccessOf(KeyBase key, bool useKeyArrays)
+    {
+        if (!useKeyArrays || !key.CanHaveKeyArray) return KeyAccess.Rows;
+        return key.CanInlineBinarySearch ? KeyAccess.KeysOrRows : KeyAccess.Keys;
+    }
+
+    public static string Emit(string @namespace, GenerationContext table, bool hasMaybeNullWhen, bool generateMetaDatabase, bool generateValidator, bool useKeyArrays)
     {
         var writer = CodeWriter.Rent();
         var element = table.FullTypeName;
         var primaryKey = table.PrimaryKey;
         var keys = table.Keys;
+        var primaryAccess = AccessOf(primaryKey, useKeyArrays);
 
         // ITableUniqueValidate is what MemoryDatabase.Validate() calls a table through, and is generated with it
         var interfaces = generateValidator ? ", ITableUniqueValidate" : "";
@@ -39,10 +62,25 @@ static class TableEmitter
                 writer.Line($"readonly {primaryKey.BuildTypeName()} primaryIndexFirstKey;");
                 writer.Line("readonly int primaryIndexDenseLength;");
             }
+            if (primaryAccess == KeyAccess.Keys)
+            {
+                writer.Line("// the key of every row, in the order of the rows: what the lookups search");
+                writer.Line($"readonly {primaryKey.BuildTypeName()}[] {primaryKey.KeysName};");
+            }
+            else if (primaryAccess == KeyAccess.KeysOrRows)
+            {
+                writer.Line("// The key of every row, in the order of the rows: what the lookups search. Null when the keys run without a");
+                writer.Line("// gap: a row is then found without a search, and the array would be memory for nothing.");
+                writer.Line($"readonly {primaryKey.BuildTypeName()}[]? {primaryKey.KeysName};");
+            }
             writer.Line();
             foreach (var key in table.SecondaryKeys)
             {
                 writer.Line($"readonly {element}[] {key.TableName};");
+                if (AccessOf(key, useKeyArrays) == KeyAccess.Keys)
+                {
+                    writer.Line($"readonly {key.BuildTypeName()}[] {key.KeysName}; // the key of every row of {key.TableName}: what its lookups search");
+                }
                 writer.Line($"readonly Func<{element}, {key.BuildTypeName()}> {key.SelectorName};");
             }
 
@@ -71,14 +109,28 @@ static class TableEmitter
                         }
                         """);
                 }
+                if (primaryAccess == KeyAccess.Keys)
+                {
+                    writer.Line($"this.{primaryKey.KeysName} = KeysOf(data, this.{primaryKey.SelectorName});");
+                }
+                else if (primaryAccess == KeyAccess.KeysOrRows)
+                {
+                    writer.Lines($$"""
+                        if (this.primaryIndexDenseLength == 0)
+                        {
+                            this.{{primaryKey.KeysName}} = KeysOf(data, this.{{primaryKey.SelectorName}});
+                        }
+                        """);
+                }
                 if (table.SecondaryKeys.Length != 0)
                 {
                     writer.Line("int[]? sortBuffer = null; // what the sorts below work in: made by the first, used again by the others");
                 }
                 foreach (var key in table.SecondaryKeys)
                 {
+                    var keysOut = (AccessOf(key, useKeyArrays) == KeyAccess.Keys) ? $", out this.{key.KeysName}" : "";
                     writer.Line($"this.{key.SelectorName} = x => {key.BuildKeyAccessor("x")};");
-                    writer.Line($"this.{key.TableName} = CloneAndSortBy(this.{key.SelectorName}, {key.BuildComparer("")}, ref sortBuffer);");
+                    writer.Line($"this.{key.TableName} = CloneAndSortBy(this.{key.SelectorName}, {key.BuildComparer("")}, ref sortBuffer{keysOut});");
                 }
                 writer.Line("OnAfterConstruct();");
             }
@@ -98,17 +150,18 @@ static class TableEmitter
 
             foreach (var key in keys)
             {
+                var access = AccessOf(key, useKeyArrays);
                 writer.Line();
                 if (key.IsNonUnique)
                 {
-                    EmitNonUniqueLookups(writer, element, key);
+                    EmitNonUniqueLookups(writer, element, key, access);
                 }
                 else
                 {
-                    EmitUniqueLookups(writer, element, key, hasMaybeNullWhen);
+                    EmitUniqueLookups(writer, element, key, access, hasMaybeNullWhen);
                 }
                 writer.Line();
-                EmitComparable(writer, element, key);
+                EmitComparable(writer, element, key, access);
                 if (key.HasGeneratedComparer)
                 {
                     writer.Line();
@@ -119,7 +172,7 @@ static class TableEmitter
             foreach (var (key, length) in GetPrefixLookups(table))
             {
                 writer.Line();
-                EmitPrefixLookups(writer, element, key, length);
+                EmitPrefixLookups(writer, element, key, length, AccessOf(key, useKeyArrays));
             }
 
             if (generateValidator)
@@ -187,12 +240,13 @@ static class TableEmitter
     // one row per key: Find, TryFind, FindClosest (the row at the key, or the nearest one), FindRange.
     // Find throws for a key that is not there and TryFind is how to ask for one that may be missing: its row is marked
     // [MaybeNullWhen(false)] where the attribute exists, so that nullable analysis knows what a false leaves in it.
-    static void EmitUniqueLookups(CodeWriter writer, string element, KeyBase key, bool hasMaybeNullWhen)
+    static void EmitUniqueLookups(CodeWriter writer, string element, KeyBase key, KeyAccess access, bool hasMaybeNullWhen)
     {
         var methodName = key.BuildMethodName();
         var parameters = new KeyParameters(key.Properties.ToArray());
         var index = key.TableName;
         var comparable = key.ComparableName;
+        var rowComparable = key.RowComparableName;
         var maybeNull = hasMaybeNullWhen ? "[global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] " : "";
 
         writer.Line(AggressiveInlining);
@@ -223,30 +277,85 @@ static class TableEmitter
 
         // Up to BranchlessSearchMaxLength rows a search costs the mispredicted jump of each step, so a key that can be
         // compared by arithmetic is searched without jumps there; a larger table is better served by the jumps, which
-        // let the processor load the next row ahead of time.
-        var search = IsBranchless(key)
-            ? $"({index}.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch({index}, comparable) : FindIndexByBinarySearch({index}, comparable)"
-            : $"FindIndexByBinarySearch({index}, comparable)";
+        // let the processor load what the next step reads ahead of time.
+        string Search(string rowsOrKeys) => IsBranchless(key)
+            ? $"({rowsOrKeys}.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch({rowsOrKeys}, comparable) : FindIndexByBinarySearch({rowsOrKeys}, comparable)"
+            : $"FindIndexByBinarySearch({rowsOrKeys}, comparable)";
 
         writer.Line();
         writer.Line("// the index of the row with the key, negative when there is none");
         writer.Line(AggressiveInlining);
         using (writer.Block($"int FindIndexBy{methodName}({parameters.Declaration})"))
         {
-            writer.Line($"var comparable = new {comparable}({parameters.Arguments});");
-            writer.Line($"return {search};");
+            if (access == KeyAccess.KeysOrRows)
+            {
+                writer.Line($"var keys = {key.KeysName};");
+                writer.Line($"if (keys == null) {{ return FindIndexBy{methodName}InRows({parameters.Arguments}); }}");
+                writer.Line();
+                writer.Line($"var comparable = new {comparable}({parameters.Arguments});");
+                writer.Line($"return {Search("keys")};");
+            }
+            else
+            {
+                writer.Line($"var comparable = new {comparable}({parameters.Arguments});");
+                writer.Line($"return {Search((access == KeyAccess.Keys) ? key.KeysName : index)};");
+            }
+        }
+
+        if (access == KeyAccess.KeysOrRows)
+        {
+            writer.Line();
+            writer.Line("// The keys run without a gap and have no array. A key among them is found at (key - first key) before this is");
+            writer.Line("// asked, so what comes here is a key outside of them, or a table that holds a key twice.");
+            using (writer.Block($"int FindIndexBy{methodName}InRows({parameters.Declaration})"))
+            {
+                writer.Line($"var comparable = new {rowComparable}({parameters.Arguments});");
+                writer.Line($"return {Search(index)};");
+            }
         }
 
         writer.Line();
         using (writer.Block($"public {element}? FindClosestBy{methodName}({parameters.Declaration}, bool selectLower = true)"))
         {
-            writer.Line($"return FindUniqueClosestCore({index}, new {comparable}({parameters.Arguments}), selectLower);");
+            switch (access)
+            {
+                case KeyAccess.Keys:
+                    writer.Line($"return FindUniqueClosestCore({index}, {key.KeysName}, new {comparable}({parameters.Arguments}), selectLower);");
+                    break;
+                case KeyAccess.KeysOrRows:
+                    writer.Line($"var keys = {key.KeysName};");
+                    writer.Line("return (keys != null)");
+                    writer.Indent();
+                    writer.Line($"? FindUniqueClosestCore({index}, keys, new {comparable}({parameters.Arguments}), selectLower)");
+                    writer.Line($": FindUniqueClosestCore({index}, new {rowComparable}({parameters.Arguments}), selectLower);");
+                    writer.Unindent();
+                    break;
+                default:
+                    writer.Line($"return FindUniqueClosestCore({index}, new {comparable}({parameters.Arguments}), selectLower);");
+                    break;
+            }
         }
 
         writer.Line();
         using (writer.Block($"public RangeView<{element}> FindRangeBy{methodName}({parameters.MinDeclaration}, {parameters.MaxDeclaration})"))
         {
-            writer.Line($"return FindUniqueRangeCore({index}, new {comparable}({parameters.MinArguments}), new {comparable}({parameters.MaxArguments}));");
+            switch (access)
+            {
+                case KeyAccess.Keys:
+                    writer.Line($"return FindUniqueRangeCore({index}, {key.KeysName}, new {comparable}({parameters.MinArguments}), new {comparable}({parameters.MaxArguments}));");
+                    break;
+                case KeyAccess.KeysOrRows:
+                    writer.Line($"var keys = {key.KeysName};");
+                    writer.Line("return (keys != null)");
+                    writer.Indent();
+                    writer.Line($"? FindUniqueRangeCore({index}, keys, new {comparable}({parameters.MinArguments}), new {comparable}({parameters.MaxArguments}))");
+                    writer.Line($": FindUniqueRangeCore({index}, new {rowComparable}({parameters.MinArguments}), new {rowComparable}({parameters.MaxArguments}));");
+                    writer.Unindent();
+                    break;
+                default:
+                    writer.Line($"return FindUniqueRangeCore({index}, new {comparable}({parameters.MinArguments}), new {comparable}({parameters.MaxArguments}));");
+                    break;
+            }
         }
     }
 
@@ -310,6 +419,12 @@ static class TableEmitter
         {
             return string.Join(", ", properties.Select(x => row + "." + x.Identifier));
         }
+
+        // a key out of a key array, as arguments: the key itself, or the members of the tuple it is
+        public static string ArgumentsOfKey(KeyProperty[] properties, string key)
+        {
+            return (properties.Length == 1) ? key : ArgumentsOf(properties, key);
+        }
     }
 
     // A unique numeric primary key whose values run without a gap: the row is at (key - first key). The row found there
@@ -329,34 +444,47 @@ static class TableEmitter
     }
 
     // several rows per key: Find and FindClosest return every row of the key (of the nearest key), FindRange as above
-    static void EmitNonUniqueLookups(CodeWriter writer, string element, KeyBase key)
+    static void EmitNonUniqueLookups(CodeWriter writer, string element, KeyBase key, KeyAccess access)
     {
         var methodName = key.BuildMethodName();
         var properties = key.Properties.ToArray();
         var parameters = new KeyParameters(properties);
         var index = key.TableName;
         var comparable = key.ComparableName;
+        // what the searches take the index as: its rows, or its rows and their keys
+        var searched = (access == KeyAccess.Keys) ? $"{index}, {key.KeysName}" : index;
 
         using (writer.Block($"public RangeView<{element}> FindBy{methodName}({parameters.Declaration})"))
         {
-            writer.Line($"return FindManyCore({index}, new {comparable}({parameters.Arguments}));");
+            writer.Line($"return FindManyCore({searched}, new {comparable}({parameters.Arguments}));");
         }
 
         writer.Line();
         using (writer.Block($"public RangeView<{element}> FindClosestBy{methodName}({parameters.Declaration}, bool selectLower = true)"))
         {
-            writer.Line($"var closest = FindClosestIndex({index}, new {comparable}({parameters.Arguments}), selectLower);");
-            writer.Line($"if ((closest == -1) || (closest >= {index}.Length)) {{ return RangeView<{element}>.Empty; }}");
-            writer.Line();
-            writer.Line("// every row that shares the key of the nearest one");
-            writer.Line($"var row = {index}[closest];");
-            writer.Line($"return FindManyCore({index}, new {comparable}({KeyParameters.ArgumentsOf(properties, "row")}));");
+            if (access == KeyAccess.Keys)
+            {
+                writer.Line($"var closest = FindClosestIndex({key.KeysName}, new {comparable}({parameters.Arguments}), selectLower);");
+                writer.Line($"if ((closest == -1) || (closest >= {key.KeysName}.Length)) {{ return RangeView<{element}>.Empty; }}");
+                writer.Line();
+                writer.Line("// every row that shares the nearest key");
+                writer.Line($"return FindManyCore({searched}, new {comparable}({KeyParameters.ArgumentsOfKey(properties, key.KeysName + "[closest]")}));");
+            }
+            else
+            {
+                writer.Line($"var closest = FindClosestIndex({index}, new {comparable}({parameters.Arguments}), selectLower);");
+                writer.Line($"if ((closest == -1) || (closest >= {index}.Length)) {{ return RangeView<{element}>.Empty; }}");
+                writer.Line();
+                writer.Line("// every row that shares the key of the nearest one");
+                writer.Line($"var row = {index}[closest];");
+                writer.Line($"return FindManyCore({index}, new {comparable}({KeyParameters.ArgumentsOf(properties, "row")}));");
+            }
         }
 
         writer.Line();
         using (writer.Block($"public RangeView<{element}> FindRangeBy{methodName}({parameters.MinDeclaration}, {parameters.MaxDeclaration})"))
         {
-            writer.Line($"return FindManyRangeCore({index}, new {comparable}({parameters.MinArguments}), new {comparable}({parameters.MaxArguments}));");
+            writer.Line($"return FindManyRangeCore({searched}, new {comparable}({parameters.MinArguments}), new {comparable}({parameters.MaxArguments}));");
         }
     }
     // The head of a composite key is a key too: an index sorted by (Gender, Age) is sorted by Gender, so it answers
@@ -390,13 +518,14 @@ static class TableEmitter
     // Find and FindRange by the first members of a composite key. The rows that share them lie together in the index of
     // the whole key, in the order of its other members; the result is a range of that index, whether or not the whole
     // key is unique. The struct compares only the members it is given, with the comparisons the index is sorted by.
-    static void EmitPrefixLookups(CodeWriter writer, string element, KeyBase key, int length)
+    static void EmitPrefixLookups(CodeWriter writer, string element, KeyBase key, int length, KeyAccess access)
     {
         var properties = key.Properties.ToArray().Take(length).ToArray();
         var methodName = PrefixMethodName(key, length);
         var parameters = new KeyParameters(properties);
         var comparable = $"{key.IndexName}Prefix{length}Comparable";
-        var index = key.TableName;
+        // a composite key is never KeysOrRows: its rows, or its rows and their keys
+        var index = (access == KeyAccess.Keys) ? $"{key.TableName}, {key.KeysName}" : key.TableName;
 
         writer.Line($"// by the first {(length == 1 ? "member" : length + " members")} of the key {key.BuildPropertyTupleName()}, through its index: the rows come in the order of that key");
         using (writer.Block($"public RangeView<{element}> FindBy{methodName}({parameters.Declaration})"))
@@ -411,25 +540,46 @@ static class TableEmitter
         }
 
         writer.Line();
-        EmitComparableStruct(writer, element, comparable, properties, "IComparable", null);
+        EmitComparableStruct(writer, (access == KeyAccess.Keys) ? key.BuildTypeName() : element, comparable, properties, "IComparable", null, isTheKeyOfOneMember: false);
     }
     // The key of a lookup, as the searches take it. CompareTo orders the key and a row exactly as the comparer the index
     // is sorted with orders two keys; a different order here would search a sorted array by another order.
-    static void EmitComparable(CodeWriter writer, string element, KeyBase key)
+    static void EmitComparable(CodeWriter writer, string element, KeyBase key, KeyAccess access)
     {
         var branchless = IsBranchless(key);
-        writer.Line("// the key of a lookup: negative, zero or positive as it is before, at or after a row");
-        EmitComparableStruct(writer, element, key.ComparableName, key.Properties.ToArray(), branchless ? "IBranchlessComparable" : "IComparable", branchless ? key.Properties[0] : null);
+        var @interface = branchless ? "IBranchlessComparable" : "IComparable";
+        var properties = key.Properties.ToArray();
+
+        if (access == KeyAccess.Rows)
+        {
+            writer.Line("// the key of a lookup: negative, zero or positive as it is before, at or after a row");
+            EmitComparableStruct(writer, element, key.ComparableName, properties, @interface, branchless ? properties[0] : null, isTheKeyOfOneMember: false);
+            return;
+        }
+
+        writer.Line("// the key of a lookup: negative, zero or positive as it is before, at or after the key of a row");
+        EmitComparableStruct(writer, key.BuildTypeName(), key.ComparableName, properties, @interface, branchless ? properties[0] : null, isTheKeyOfOneMember: !key.IsComposite);
+
+        if (access == KeyAccess.KeysOrRows)
+        {
+            writer.Line();
+            writer.Line("// the same compared to a row, for a table whose keys run without a gap and have no array");
+            EmitComparableStruct(writer, element, key.RowComparableName, properties, @interface, branchless ? properties[0] : null, isTheKeyOfOneMember: false);
+        }
     }
 
-    // A struct that holds a key, or the first members of one, and compares it to a row member by member. The members of
-    // a composite key arrive one by one, as the lookups take them, and are kept together.
-    static void EmitComparableStruct(CodeWriter writer, string element, string name, KeyProperty[] properties, string @interface, KeyProperty? branchless)
+    // A struct that holds a key, or the first members of one, and compares it member by member to what the index is
+    // searched in (target): a row, or the key of a row. The key of a row is a tuple named as the row names its members,
+    // so both are read the same way, except a key of one member, which is the value itself (isTheKeyOfOneMember).
+    // The members of a composite key arrive one by one, as the lookups take them, and are kept together.
+    static void EmitComparableStruct(CodeWriter writer, string target, string name, KeyProperty[] properties, string @interface, KeyProperty? branchless, bool isTheKeyOfOneMember)
     {
+        var element = target;
         var parameters = new KeyParameters(properties);
         var keyType = (properties.Length == 1)
             ? properties[0].FullTypeName
             : "(" + string.Join(", ", properties.Select(x => x.FullTypeName + " " + x.Identifier)) + ")";
+        string MemberOfOther(KeyProperty property) => isTheKeyOfOneMember ? "other" : "other." + property.Identifier;
 
         using (writer.Block($"readonly struct {name} : {@interface}<{element}>"))
         {
@@ -446,7 +596,7 @@ static class TableEmitter
             {
                 if (properties.Length == 1)
                 {
-                    writer.Line($"return {CompareExpression(properties[0], "key", "other." + properties[0].Identifier)};");
+                    writer.Line($"return {CompareExpression(properties[0], "key", MemberOfOther(properties[0]))};");
                 }
                 else
                 {
@@ -461,7 +611,7 @@ static class TableEmitter
                 writer.Line(AggressiveInlining);
                 using (writer.Block($"public int AtOrAfterMask({element} other)"))
                 {
-                    writer.Line($"return unchecked((int)(((long)other.{branchless.Identifier} - key - 1) >> 63));");
+                    writer.Line($"return unchecked((int)(((long){MemberOfOther(branchless)} - key - 1) >> 63));");
                 }
             }
         }

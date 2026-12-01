@@ -32,14 +32,16 @@ public class Person
 
         // through the index of the whole key: nothing more is sorted or stored
         table.ShouldContain("public RangeView<global::Person> FindByGender(global::Gender key)");
-        table.ShouldContain("return FindManyCore(secondaryIndex0, new SecondaryIndex0Prefix1Comparable(key));");
+        table.ShouldContain("return FindManyCore(secondaryIndex0, secondaryIndex0Keys, new SecondaryIndex0Prefix1Comparable(key));");
         table.ShouldContain("public RangeView<global::Person> FindRangeByGender(global::Gender min, global::Gender max)");
-        table.ShouldContain("return FindManyRangeCore(secondaryIndex0, new SecondaryIndex0Prefix1Comparable(min), new SecondaryIndex0Prefix1Comparable(max));");
+        table.ShouldContain("return FindManyRangeCore(secondaryIndex0, secondaryIndex0Keys, new SecondaryIndex0Prefix1Comparable(min), new SecondaryIndex0Prefix1Comparable(max));");
         Count(table, "CloneAndSortBy(").ShouldBe(1);
         Count(table, "readonly global::Person[] secondaryIndex").ShouldBe(1);
 
-        // only the members it is given, compared the way the index is sorted
-        table.ShouldContain("readonly struct SecondaryIndex0Prefix1Comparable : IComparable<global::Person>");
+        // only the members it is given, compared the way the index is sorted; to the keys of the index, which holds no
+        // string and so has them in an array (a key with a string is compared to the rows: EveryHeadOfALongerKey)
+        Count(table, "readonly (global::Gender Gender, int Age)[] secondaryIndex0Keys;").ShouldBe(1);
+        table.ShouldContain("readonly struct SecondaryIndex0Prefix1Comparable : IComparable<(global::Gender Gender, int Age)>");
         table.ShouldContain("return ((int)key < (int)other.Gender) ? -1 : ((int)key > (int)other.Gender) ? 1 : 0;");
 
         // Find and FindRange; the nearest head is not offered
@@ -135,12 +137,12 @@ public class Person
 
         // A: the primary key (A, B), not the secondary key 3 (A, C)
         Count(table, " FindByA(").ShouldBe(1);
-        table.ShouldContain("return FindManyCore(data, new PrimaryIndexPrefix1Comparable(key));");
+        table.ShouldContain("return FindManyCore(data, primaryIndexKeys, new PrimaryIndexPrefix1Comparable(key));");
         table.ShouldNotContain("SecondaryIndex3Prefix1Comparable");
 
         // D and (D, C): the key 5 (D, C, E), declared after the key 7 (D, C) but numbered before it
         Count(table, " FindByD(").ShouldBe(1);
-        table.ShouldContain("return FindManyCore(secondaryIndex5, new SecondaryIndex5Prefix1Comparable(key));");
+        table.ShouldContain("return FindManyCore(secondaryIndex5, secondaryIndex5Keys, new SecondaryIndex5Prefix1Comparable(key));");
         table.ShouldNotContain("SecondaryIndex7Prefix1Comparable");
 
         // (D, C) is the whole of the key 7: that key answers, and no head of the key 5 is generated for it

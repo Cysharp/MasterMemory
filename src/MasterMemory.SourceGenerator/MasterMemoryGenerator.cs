@@ -56,7 +56,7 @@ public partial class MasterMemoryGenerator : IIncrementalGenerator
                     : "MasterMemory";
                 // be careful, reversed
                 return new GeneratorSettings(@namespace, options.PrefixClassName ?? "", HasMaybeNullWhen: hasMaybeNullWhen,
-                    GenerateMetaDatabase: !options.OmitMetaDatabase, GenerateValidator: !options.OmitValidator);
+                    GenerateMetaDatabase: !options.OmitMetaDatabase, GenerateValidator: !options.OmitValidator, UseKeyArrays: !options.ReduceMemoryUsage);
             })
             .WithTrackingName("MasterMemory.Settings");
 
@@ -129,7 +129,7 @@ public partial class MasterMemoryGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(eachTable, static (context, value) =>
         {
             var (table, settings) = value;
-            AddSource(context, table.ClassName + "Table", TableEmitter.Emit(settings.Namespace, table, settings.HasMaybeNullWhen, settings.GenerateMetaDatabase, settings.GenerateValidator));
+            AddSource(context, table.ClassName + "Table", TableEmitter.Emit(settings.Namespace, table, settings.HasMaybeNullWhen, settings.GenerateMetaDatabase, settings.GenerateValidator, settings.UseKeyArrays));
         });
 
         context.RegisterSourceOutput(databaseEntries, static (context, value) =>
@@ -169,7 +169,7 @@ public partial class MasterMemoryGenerator : IIncrementalGenerator
 }
 
 /// <summary>What the options attribute and the project say about all generated code.</summary>
-readonly record struct GeneratorSettings(string Namespace, string PrefixClassName, bool HasMaybeNullWhen, bool GenerateMetaDatabase, bool GenerateValidator);
+readonly record struct GeneratorSettings(string Namespace, string PrefixClassName, bool HasMaybeNullWhen, bool GenerateMetaDatabase, bool GenerateValidator, bool UseKeyArrays);
 
 /// <summary>The symbols that took the metadata and the validation out of the generated code until v3.</summary>
 static class ObsoleteSymbols

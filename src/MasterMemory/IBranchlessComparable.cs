@@ -5,7 +5,8 @@ namespace MasterMemory
     /// <summary>
     /// A lookup key that can also tell where it stands to a row without a conditional jump. The generated code
     /// implements it for a key whose difference to another is exact arithmetic (an integer of 32 bits or less), and
-    /// the search then halves its range by masking instead of jumping.
+    /// the search then halves its range by masking instead of jumping. <typeparamref name="TElement"/> is what the
+    /// index is searched in: the rows, or the keys of the rows where the index has them in an array of their own.
     /// </summary>
     public interface IBranchlessComparable<TElement> : IComparable<TElement>
     {

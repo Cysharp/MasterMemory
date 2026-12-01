@@ -809,6 +809,7 @@ The Source Generator settings are configured using the assembly attribute `[Mast
 * `PrefixClassName`: Adds a prefix to the class names of generated files. For example, `DatabaseBuilder` becomes `FooDatabaseBuilder`. This allows you to distinguish between multiple MasterMemory projects by name.
 * `GenerateMetaDatabase`: By default (true), `MemoryDatabase.GetMetaDatabase()` and the `CreateMetaTable()` of every table are generated, see "Metadata". If set to false they are not, which makes the generated code smaller where nothing reads the metadata
 * `GenerateValidator`: By default (true), `MemoryDatabase.Validate()` is generated, see "Validator". If set to false it is not, and the `Validate` methods of your `IValidatable<T>` classes are called by nothing
+* `ReduceMemoryUsage`: By default (false), an index whose key has no string in it keeps the keys of its rows in an array of their own, which makes its lookups faster and takes memory, see "Key arrays". If set to true no index has such an array: the tables take less memory and their lookups are slower
 
 A client application that only reads the database often needs neither the metadata nor the validator. For example in Unity, to generate them only in the editor and leave them out of the application, configure it like this to reduce the binary size.
 
@@ -885,6 +886,32 @@ var db = new MemoryDatabase(bin, options);
 
 To use LZ4, install the `MessagePack.LZ4` package separately. It uses an external package, [NativeCompressions](https://github.com/Cysharp/NativeCompressions), so using it in Unity also requires the `NativeCompressions.Unity` package. See the [NativeCompressions README](https://github.com/Cysharp/NativeCompressions#unity) for details.
 
+Key arrays
+---
+A lookup is a binary search. Searching the rows reads one object for every step, each wherever it is in memory, and that is what a lookup in a large database spends its time on. So an index whose key holds no reference (a number, an enum, `DateTime`, `Guid`, a nullable of those, or a composite key of those; not a `string`) keeps the keys of its rows in an array beside them. Its lookups search that array, which lies together in memory, and read a row only once it is found.
+
+Measured on x64 (.NET 10) with rows of about 220 bytes, in nanoseconds per `FindBy***`:
+
+| Key | Tables | `ReduceMemoryUsage = true` | Default |
+|---|---|---:|---:|
+| `int` | one of 1,000 rows, looked up in a loop | 18 | 15 |
+| `int` | one of 100,000 rows, looked up in a loop | 133 | 71 |
+| `int` | one of 1,000,000 rows, looked up in a loop | 507 | 142 |
+| `int` | 1,000 of 1,000 rows each, another table every time | 401 | 111 |
+| `long` | 1,000 of 1,000 rows each, another table every time | 271 | 96 |
+| `(int, int)` | 1,000 of 1,000 rows each, another table every time | 251 | 125 |
+| `int`, 10 rows a key | 1,000 of 1,000 rows each, another table every time | 230 | 105 |
+
+`TryFindBy***`, `FindClosestBy***` and `FindRangeBy***` search the same array. A key with a string in it has no array and is searched in the rows, as fast as before.
+
+The array takes the size of the key for every row of the index: 4 bytes for an `int`, 8 for a `long` or an `(int, int)`. For the table above, with five such indexes, that was 28 bytes a row, an eighth more memory. Loading a database takes the same time. A unique primary key of one integer whose values run without a gap (1, 2, 3, ...) is read at its position without a search, and has no array.
+
+Where memory matters more than the speed of lookups, turn the arrays off for the whole assembly:
+
+```csharp
+[assembly: MasterMemoryGeneratorOptions(ReduceMemoryUsage = true)]
+```
+
 v3 -> v4 migration
 ---
 MasterMemory v4 runs on [MessagePack for C# v4](https://github.com/MessagePack-CSharp/MessagePack-CSharp). The database binary format is unchanged: v4 reads a database built by v3. However, v3 compressed tables with LZ4 by default, so to read a v3 database, v4 needs the LZ4 processor to be specified explicitly.
@@ -905,6 +932,7 @@ MasterMemory v4 runs on [MessagePack for C# v4](https://github.com/MessagePack-C
 * `TableInfo.DumpAsJson(MessagePackSerializerOptions)` becomes `DumpAsJson(MemoryDatabaseOptions)`.
 * The `MasterMemory.Annotations` package is no longer needed: the attributes are in `MasterMemory`. Remove the reference.
 * String keys are always compared by `Ordinal`, or by their `[StringComparisonOption]`. v3 compared a `string?` key and a string in a composite key by the current culture, and ignored a `[StringComparisonOption]` written before the key attribute. v4 reads such a v3 database, but rebuild it with v4; a v3 client cannot read one built by v4 correctly.
+* An index whose key has no string in it now keeps its keys in an array of their own: lookups are faster, and each such index takes the size of its key more memory for every row (4 bytes for an `int`). `ReduceMemoryUsage = true` in `[MasterMemoryGeneratorOptions]` turns that off. See "Key arrays".
 * The leading part of a composite key now has generated lookups (`FindByGender` for a `(Gender, Age)` key). If you wrote a method with the same name in a partial table class, remove yours.
 
 v2 -> v3 migration

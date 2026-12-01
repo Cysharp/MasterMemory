@@ -67,7 +67,8 @@ public class Person
         codes["MasterMemory.PersonTable.g.cs"].ShouldContain("FindByKind(global::Foo.Bar.Kind key)");
 
         // an enum is compared by its underlying value, which is what Comparer<Kind>.Default orders by
-        codes["MasterMemory.PersonTable.g.cs"].ShouldContain("return ((int)key < (int)other.Kind) ? -1 : ((int)key > (int)other.Kind) ? 1 : 0;");
+        // (other is the key of a row: the index has its keys in an array, and the lookups search that)
+        codes["MasterMemory.PersonTable.g.cs"].ShouldContain("return ((int)key < (int)other) ? -1 : ((int)key > (int)other) ? 1 : 0;");
     }
 
     [Fact]
@@ -114,17 +115,21 @@ public class Item
 
         // sorting: the comparer an index is built with, a struct the sort takes as a type argument
         // a composite key has its own, which compares the members as the lookups do (and not the tuple's default one)
-        code.ShouldContain("CloneAndSortBy(this.secondaryIndex2Selector, default(SecondaryIndex2KeyComparer), ref sortBuffer)");
+        code.ShouldContain("CloneAndSortBy(this.secondaryIndex2Selector, default(SecondaryIndex2KeyComparer), ref sortBuffer, out this.secondaryIndex2Keys)");
         code.ShouldContain("internal readonly struct SecondaryIndex2KeyComparer : System.Collections.Generic.IComparer<(int Level, global::System.DateTime CreatedAt)>, System.Collections.IComparer");
         code.ShouldContain("c = (x.Level < y.Level) ? -1 : (x.Level > y.Level) ? 1 : 0; if (c != 0) { return c; }");
         code.ShouldContain("return System.Collections.Generic.Comparer<global::System.DateTime>.Default.Compare(x.CreatedAt, y.CreatedAt);");
         code.ShouldNotContain("Comparer<(int Level, global::System.DateTime CreatedAt)>.Default");
 
-        // searching: what the struct of each key compares with, which has to be the same order
+        // searching: what the struct of each key compares with, which has to be the same order.
+        // A key with a string is compared to a row; a key without one to the key of a row, out of the key array of
+        // its index: the number itself, or a tuple with the members named as the row names them.
         code.ShouldContain("return string.CompareOrdinal(key, other.Name);");
         code.ShouldContain("return string.CompareOrdinal(key, other.Alias);");
         code.ShouldContain("return string.Compare(key, other.Code, System.StringComparison.OrdinalIgnoreCase);");
-        code.ShouldContain("return (key < other.Serial) ? -1 : (key > other.Serial) ? 1 : 0;");
+        code.ShouldContain("readonly struct SecondaryIndex1Comparable : IComparable<long>");
+        code.ShouldContain("return (key < other) ? -1 : (key > other) ? 1 : 0;");
+        code.ShouldContain("readonly struct SecondaryIndex2Comparable : IComparable<(int Level, global::System.DateTime CreatedAt)>");
         code.ShouldContain("c = (key.Level < other.Level) ? -1 : (key.Level > other.Level) ? 1 : 0; if (c != 0) { return c; }");
         code.ShouldContain("return System.Collections.Generic.Comparer<global::System.DateTime>.Default.Compare(key.CreatedAt, other.CreatedAt);");
         // a nullable string is compared like a string: ordinal unless told otherwise, never by the current culture
@@ -132,7 +137,7 @@ public class Item
         code.ShouldContain("CloneAndSortBy(this.secondaryIndex3Selector, System.StringComparer.OrdinalIgnoreCase, ref sortBuffer)");
         code.ShouldContain("Func<global::Item, string?> secondaryIndex0Selector");
         code.ShouldNotContain("Comparer<string?>");
-        code.ShouldContain("CloneAndSortBy(this.secondaryIndex1Selector, System.Collections.Generic.Comparer<long>.Default, ref sortBuffer)");
+        code.ShouldContain("CloneAndSortBy(this.secondaryIndex1Selector, System.Collections.Generic.Comparer<long>.Default, ref sortBuffer, out this.secondaryIndex1Keys)");
 
         // A key of one member that is not an enum is sorted by a comparer of the runtime, which every key of its type
         // shares; only the composite key has a comparer generated. The sorts of a table work in one buffer.
@@ -314,20 +319,31 @@ public class Item
 [MemoryTable("e")] public class SecondaryOnly { [PrimaryKey] public string Id { get; set; } [SecondaryKey(0)] public int No { get; set; } }
 """);
 
+        // A unique integer: found at (key - first key) when the keys run without a gap, and the table then has no key
+        // array. With gaps it has one, and the lookups search it; without it what is left to search is the rows.
         var intKey = codes["MasterMemory.IntKeyTable.g.cs"];
         WriteLine(intKey);
         intKey.ShouldContain("readonly int primaryIndexFirstKey;");
         intKey.ShouldContain("var offset = unchecked((uint)(key - primaryIndexFirstKey));");
+        intKey.ShouldContain("readonly int[]? primaryIndexKeys;");
+        intKey.ShouldContain("if (keys == null) { return FindIndexByIdInRows(key); }");
+        intKey.ShouldContain("return (keys.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch(keys, comparable) : FindIndexByBinarySearch(keys, comparable);");
+        intKey.ShouldContain("readonly struct PrimaryIndexComparable : IBranchlessComparable<int>");
+        intKey.ShouldContain("return unchecked((int)(((long)other - key - 1) >> 63));");
         intKey.ShouldContain("return (data.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch(data, comparable) : FindIndexByBinarySearch(data, comparable);");
-        intKey.ShouldContain("readonly struct PrimaryIndexComparable : IBranchlessComparable<global::IntKey>");
+        intKey.ShouldContain("readonly struct PrimaryIndexRowComparable : IBranchlessComparable<global::IntKey>");
         intKey.ShouldContain("return unchecked((int)(((long)other.Id - key - 1) >> 63));");
 
         // 64 bits: the difference of two keys does not fit a long, so an ordinary comparison and the jumping search
         var longKey = codes["MasterMemory.LongKeyTable.g.cs"];
         longKey.ShouldContain("readonly long primaryIndexFirstKey;");
         longKey.ShouldContain("var offset = unchecked((ulong)(key - primaryIndexFirstKey));");
+        longKey.ShouldContain("readonly long[]? primaryIndexKeys;");
+        longKey.ShouldContain("return FindIndexByBinarySearch(keys, comparable);");
+        longKey.ShouldContain("readonly struct PrimaryIndexComparable : IComparable<long>");
+        longKey.ShouldContain("return (key < other) ? -1 : (key > other) ? 1 : 0;");
         longKey.ShouldContain("return FindIndexByBinarySearch(data, comparable);");
-        longKey.ShouldContain("readonly struct PrimaryIndexComparable : IComparable<global::LongKey>");
+        longKey.ShouldContain("readonly struct PrimaryIndexRowComparable : IComparable<global::LongKey>");
         longKey.ShouldContain("return (key < other.Id) ? -1 : (key > other.Id) ? 1 : 0;");
         longKey.ShouldNotContain("FindIndexByBranchlessSearch");
         longKey.ShouldNotContain("AtOrAfterMask");
@@ -337,14 +353,21 @@ public class Item
         {
             codes[$"MasterMemory.{name}Table.g.cs"].ShouldNotContain("primaryIndexFirstKey");
         }
+        // a string key is searched in the rows and has no key array; a shared integer key has one, always
         codes["MasterMemory.StringKeyTable.g.cs"].ShouldContain("readonly struct PrimaryIndexComparable : IComparable<global::StringKey>");
-        codes["MasterMemory.NonUniqueKeyTable.g.cs"].ShouldContain("readonly struct PrimaryIndexComparable : IComparable<global::NonUniqueKey>");
-        codes["MasterMemory.NonUniqueKeyTable.g.cs"].ShouldContain("return FindManyCore(data, new PrimaryIndexComparable(key));");
+        codes["MasterMemory.StringKeyTable.g.cs"].ShouldNotContain("primaryIndexKeys");
+        codes["MasterMemory.NonUniqueKeyTable.g.cs"].ShouldContain("readonly int[] primaryIndexKeys;");
+        codes["MasterMemory.NonUniqueKeyTable.g.cs"].ShouldContain("this.primaryIndexKeys = KeysOf(data, this.primaryIndexSelector);");
+        codes["MasterMemory.NonUniqueKeyTable.g.cs"].ShouldContain("readonly struct PrimaryIndexComparable : IComparable<int>");
+        codes["MasterMemory.NonUniqueKeyTable.g.cs"].ShouldContain("return FindManyCore(data, primaryIndexKeys, new PrimaryIndexComparable(key));");
+        codes["MasterMemory.NonUniqueKeyTable.g.cs"].ShouldNotContain("RowComparable");
 
-        // a unique integer secondary key is searched like a primary one, over its own index
+        // a unique integer secondary key is searched like a primary one with gaps: in the keys of its own index
         var secondary = codes["MasterMemory.SecondaryOnlyTable.g.cs"];
-        secondary.ShouldContain("readonly struct SecondaryIndex0Comparable : IBranchlessComparable<global::SecondaryOnly>");
-        secondary.ShouldContain("return (secondaryIndex0.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch(secondaryIndex0, comparable) : FindIndexByBinarySearch(secondaryIndex0, comparable);");
+        secondary.ShouldContain("readonly int[] secondaryIndex0Keys;");
+        secondary.ShouldContain("readonly struct SecondaryIndex0Comparable : IBranchlessComparable<int>");
+        secondary.ShouldContain("return (secondaryIndex0Keys.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch(secondaryIndex0Keys, comparable) : FindIndexByBinarySearch(secondaryIndex0Keys, comparable);");
+        secondary.ShouldNotContain("RowComparable");
     }
 
     // issues 112 and 115: a place to add members of one's own, such as a query across tables

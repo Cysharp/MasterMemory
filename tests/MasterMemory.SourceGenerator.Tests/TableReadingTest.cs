@@ -225,22 +225,28 @@ public class Item
 
         // an alias of int is an int: read at its position when the keys run without a gap, searched without jumps
         table.ShouldContain("readonly int primaryIndexDenseLength;");
-        table.ShouldContain("readonly struct PrimaryIndexComparable : IBranchlessComparable<global::Item>");
+        table.ShouldContain("readonly struct PrimaryIndexComparable : IBranchlessComparable<int>");
+        table.ShouldContain("readonly struct PrimaryIndexRowComparable : IBranchlessComparable<global::Item>");
 
-        // every integer of 32 bits or less is compared directly, and searched without jumps
-        table.ShouldContain("return (key < other.S) ? -1 : (key > other.S) ? 1 : 0;");
-        table.ShouldContain("return (key < other.C) ? -1 : (key > other.C) ? 1 : 0;");
-        table.ShouldContain("return (key < other.U) ? -1 : (key > other.U) ? 1 : 0;");
-        table.ShouldContain("readonly struct SecondaryIndex0Comparable : IBranchlessComparable<global::Item>");
-        table.ShouldContain("readonly struct SecondaryIndex1Comparable : IBranchlessComparable<global::Item>");
-        table.ShouldContain("readonly struct SecondaryIndex2Comparable : IBranchlessComparable<global::Item>");
+        // every integer of 32 bits or less is compared directly, and searched without jumps, in a key array of its type
+        table.ShouldContain("readonly short[] secondaryIndex0Keys;");
+        table.ShouldContain("readonly char[] secondaryIndex1Keys;");
+        table.ShouldContain("readonly ushort[] secondaryIndex2Keys;");
+        table.ShouldContain("readonly struct SecondaryIndex0Comparable : IBranchlessComparable<short>");
+        table.ShouldContain("readonly struct SecondaryIndex1Comparable : IBranchlessComparable<char>");
+        table.ShouldContain("readonly struct SecondaryIndex2Comparable : IBranchlessComparable<ushort>");
+        table.Split("return (key < other) ? -1 : (key > other) ? 1 : 0;").Length.ShouldBe(6); // Id, S, C, U and L
 
         // 64 bits: compared directly, searched with jumps
-        table.ShouldContain("return (key < other.L) ? -1 : (key > other.L) ? 1 : 0;");
-        table.ShouldContain("readonly struct SecondaryIndex3Comparable : IComparable<global::Item>");
+        table.ShouldContain("readonly long[] secondaryIndex3Keys;");
+        table.ShouldContain("readonly struct SecondaryIndex3Comparable : IComparable<long>");
 
+        // a string is searched in the rows; a nullable number holds no reference and has its array
+        table.ShouldContain("readonly struct SecondaryIndex4Comparable : IComparable<global::Item>");
         table.ShouldContain("return string.CompareOrdinal(key, other.Name);");
-        table.ShouldContain("return System.Collections.Generic.Comparer<int?>.Default.Compare(key, other.N);");
+        table.ShouldNotContain("secondaryIndex4Keys");
+        table.ShouldContain("readonly int?[] secondaryIndex5Keys;");
+        table.ShouldContain("return System.Collections.Generic.Comparer<int?>.Default.Compare(key, other);");
     }
 
     [Fact]
@@ -259,8 +265,13 @@ public class Item
         table.ShouldContain("FindByclassAndevent(int @class, int @event)");
         table.ShouldContain("FindRangeByclassAndevent(int minclass, int minevent, int maxclass, int maxevent)");
         table.ShouldContain("x => (x.@class, x.@event)");
-        table.ShouldContain("return (key < other.@int) ? -1 : (key > other.@int) ? 1 : 0;");
         table.ShouldContain("GetProperty(\"class\")");
+
+        // the keys of the primary index are tuples that name their members as the row does
+        table.ShouldContain("readonly (int @class, int @event)[] primaryIndexKeys;");
+        table.ShouldContain("readonly struct PrimaryIndexComparable : IComparable<(int @class, int @event)>");
+        table.ShouldContain("c = (key.@class < other.@class) ? -1 : (key.@class > other.@class) ? 1 : 0; if (c != 0) { return c; }");
+        table.ShouldContain("return (key.@event < other.@event) ? -1 : (key.@event > other.@event) ? 1 : 0;");
     }
 
     // ---- a table from a database built by v3 ----
@@ -338,7 +349,7 @@ public class Item
         table.ShouldContain("public global::Item? FindClosestByGenderAndAge(global::Gender gender, int age, bool selectLower = true)");
         table.ShouldContain("public RangeView<global::Item> FindRangeByGenderAndAge(global::Gender minGender, int minAge, global::Gender maxGender, int maxAge)");
         table.ShouldContain("var comparable = new PrimaryIndexComparable(gender, age);");
-        table.ShouldContain("return FindUniqueRangeCore(data, new PrimaryIndexComparable(minGender, minAge), new PrimaryIndexComparable(maxGender, maxAge));");
+        table.ShouldContain("return FindUniqueRangeCore(data, primaryIndexKeys, new PrimaryIndexComparable(minGender, minAge), new PrimaryIndexComparable(maxGender, maxAge));");
         table.ShouldContain("return ThrowKeyNotFound((gender, age));");
 
         // shared
@@ -453,17 +464,20 @@ public class Person
         WriteLine(table);
 
         // a lookup
-        table.ShouldContain("return ((ushort)key < (ushort)other.Rank) ? -1 : ((ushort)key > (ushort)other.Rank) ? 1 : 0;");
-        table.ShouldContain("return ((int)key < (int)other.Gender) ? -1 : ((int)key > (int)other.Gender) ? 1 : 0;");
+        // a lookup: the key against the key of a row, out of the key array every index of this table has
+        table.ShouldContain("return ((ushort)key < (ushort)other) ? -1 : ((ushort)key > (ushort)other) ? 1 : 0;");
+        table.ShouldContain("return ((int)key < (int)other) ? -1 : ((int)key > (int)other) ? 1 : 0;");
         table.ShouldContain("c = ((int)key.Gender2 < (int)other.Gender2) ? -1 : ((int)key.Gender2 > (int)other.Gender2) ? 1 : 0; if (c != 0) { return c; }");
-        table.ShouldContain("return key.HasValue ? (other.MaybeGender.HasValue ? (((int)key.GetValueOrDefault() < (int)other.MaybeGender.GetValueOrDefault()) ? -1 : ((int)key.GetValueOrDefault() > (int)other.MaybeGender.GetValueOrDefault()) ? 1 : 0) : 1) : (other.MaybeGender.HasValue ? -1 : 0);");
+        table.ShouldContain("return key.HasValue ? (other.HasValue ? (((int)key.GetValueOrDefault() < (int)other.GetValueOrDefault()) ? -1 : ((int)key.GetValueOrDefault() > (int)other.GetValueOrDefault()) ? 1 : 0) : 1) : (other.HasValue ? -1 : 0);");
+        table.ShouldContain("readonly global::Rank[] primaryIndexKeys;");
+        table.ShouldContain("readonly global::Gender?[] secondaryIndex2Keys;");
 
         // the sort of an index
         table.ShouldContain("internal readonly struct PrimaryIndexKeyComparer : System.Collections.Generic.IComparer<global::Rank>, System.Collections.IComparer");
         table.ShouldContain("return ((ushort)x < (ushort)y) ? -1 : ((ushort)x > (ushort)y) ? 1 : 0;");
-        table.ShouldContain("CloneAndSortBy(this.secondaryIndex0Selector, default(SecondaryIndex0KeyComparer), ref sortBuffer)");
-        table.ShouldContain("CloneAndSortBy(this.secondaryIndex1Selector, default(SecondaryIndex1KeyComparer), ref sortBuffer)");
-        table.ShouldContain("CloneAndSortBy(this.secondaryIndex2Selector, default(SecondaryIndex2KeyComparer), ref sortBuffer)");
+        table.ShouldContain("CloneAndSortBy(this.secondaryIndex0Selector, default(SecondaryIndex0KeyComparer), ref sortBuffer, out this.secondaryIndex0Keys)");
+        table.ShouldContain("CloneAndSortBy(this.secondaryIndex1Selector, default(SecondaryIndex1KeyComparer), ref sortBuffer, out this.secondaryIndex1Keys)");
+        table.ShouldContain("CloneAndSortBy(this.secondaryIndex2Selector, default(SecondaryIndex2KeyComparer), ref sortBuffer, out this.secondaryIndex2Keys)");
         table.ShouldContain("internal readonly struct SecondaryIndex2KeyComparer : System.Collections.Generic.IComparer<global::Gender?>, System.Collections.IComparer");
 
         // and nowhere else either: every key of this table is an enum or has one, so no default comparer is left at all
