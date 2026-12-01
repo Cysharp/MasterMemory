@@ -1,4 +1,4 @@
-using MessagePack;
+﻿using MessagePack;
 using System;
 using System.Threading;
 
@@ -93,8 +93,18 @@ namespace MasterMemory
         /// </remarks>
         public void ClearInternedStrings()
         {
-            // The pool cannot be had without the chain it is in, so the whole of it goes: the pool, and the formatters
-            // that were made for reading with it. The next database makes them again, which costs a kilobyte or two.
+            // TODO: MessagePack 4.0.0. Its StringInterningFormatterFactory has Clear(), which empties the pool and
+            // nothing else; 4.0.0-rc.1 does not have it. When the package reference becomes 4.0.0:
+            //   - keep the factory in a field (StringInterningFormatterFactory? interningFactory), made in
+            //     CreateInterningResolver by Publish, so that two threads end up with one factory
+            //   - here, in place of the line below: Volatile.Read(ref interningFactory)?.Clear();
+            //   - take Skip off CompatibilityTest.ClearInternedStringsKeepsTheFormatters
+            //   - say so in the summary above, in the comments of the two fields and of CreateInterningResolver,
+            //     and in the README: the formatters stay, and a database that is being read meanwhile goes on in
+            //     the emptied pool
+            //
+            // Until then the pool cannot be had without the chain it is in, so the whole of it goes: the pool, and
+            // the formatters that were made for reading with it. The next database makes them again.
             // What a builder writes with (serializerOptions) is another chain and stays.
             Volatile.Write(ref serializerOptionsWithInterning, null);
         }
