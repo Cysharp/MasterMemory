@@ -12,18 +12,32 @@ namespace MasterMemory
         protected readonly TElement[] data;
 
         /// <summary>
-        /// The row count up to which the generated primary key lookup calls <see cref="FindIndexByBranchlessSearch"/>,
-        /// and above which it calls <see cref="FindIndexByBinarySearch"/>.
+        /// The row count up to which a generated lookup that searches the rows calls
+        /// <see cref="FindIndexByBranchlessSearch"/>, and above which it calls <see cref="FindIndexByBinarySearch"/>.
         /// Measured on x64 (.NET 10): 2.8 times faster than the jumping search at 100 rows, twice at 10,000 and at
         /// 30,000, 1.3 times at 100,000, and two to three times slower from 300,000 rows on, where the jumps let the
         /// processor load the next row ahead of time. The switch is set well below that crossing, since a device with
         /// smaller caches reaches it earlier.
-        /// Those numbers are of a search in the rows. In an array of keys, looked up in a loop, the search without
-        /// jumps is 1.5 to 2.6 times faster up to 100,000 keys and a quarter slower at 1,000,000; where every lookup
-        /// lands in another table, and the caches have little of it, it is a sixth to a quarter slower at every size.
-        /// One switch serves both.
+        /// A lookup that searches an array of keys switches at <see cref="BranchlessKeySearchMaxLength"/>.
         /// </summary>
         protected const int BranchlessSearchMaxLength = 32768;
+
+        /// <summary>
+        /// The same switch for a generated lookup that searches an array of keys. A step in the rows reads a reference
+        /// and the row it leads to, a step in the keys four bytes of one array: as many keys take a fraction of the
+        /// caches, and the crossing is further out.
+        /// Measured on x64 (.NET 10), keys looked up in a loop. On one processor the search without jumps is 1.5 to
+        /// 2.6 times faster up to 100,000 keys and a quarter slower at 1,000,000. On another it is 2.2 times faster up
+        /// to 100,000, 1.6 to 1.9 times from 200,000 to 1,000,000 and 1.2 times at 3,000,000; where the key of a
+        /// lookup comes out of the lookup before, 1.3 to 1.4 times up to 200,000, 1.1 times at 1,000,000 and slower
+        /// at 3,000,000. The switch is set where the two agree.
+        /// The size is not all of it. Where every lookup lands in another table, and the caches have little of it,
+        /// the search without jumps is the slower one at every size from a few hundred keys on, below the switch as
+        /// above it: up to a quarter while the keys are still in a cache, 1.5 to 1.75 times when they come from
+        /// memory, since its steps wait for one another and the jumps load the next step ahead of time. No switch by
+        /// size tells the one use from the other; this one is set for a table that is in use.
+        /// </summary>
+        protected const int BranchlessKeySearchMaxLength = 131072;
 
         // Common Properties
         public int Count => data.Length;
@@ -145,7 +159,8 @@ namespace MasterMemory
         /// <summary>
         /// The index of the row, or of the key, <paramref name="comparable"/> compares equal to, negative when there
         /// is none. A search that halves its range without a conditional jump, at every size: the better choice up to
-        /// <see cref="BranchlessSearchMaxLength"/> rows, and the caller's to make.
+        /// <see cref="BranchlessSearchMaxLength"/> rows or <see cref="BranchlessKeySearchMaxLength"/> keys, and the
+        /// caller's to make.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)] // a forwarding call: the search itself is not inlined
         static protected int FindIndexByBranchlessSearch<T, TComparable>(T[] rowsOrKeys, TComparable comparable)

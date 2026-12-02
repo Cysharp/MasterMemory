@@ -327,7 +327,8 @@ public class Item
         intKey.ShouldContain("var offset = unchecked((uint)(key - primaryIndexFirstKey));");
         intKey.ShouldContain("readonly int[]? primaryIndexKeys;");
         intKey.ShouldContain("if (keys == null) { return FindIndexByIdInRows(key); }");
-        intKey.ShouldContain("return (keys.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch(keys, comparable) : FindIndexByBinarySearch(keys, comparable);");
+        // each search switches to the jumping one at its own length: the keys later than the rows
+        intKey.ShouldContain("return (keys.Length <= BranchlessKeySearchMaxLength) ? FindIndexByBranchlessSearch(keys, comparable) : FindIndexByBinarySearch(keys, comparable);");
         intKey.ShouldContain("readonly struct PrimaryIndexComparable : IBranchlessComparable<int>");
         intKey.ShouldContain("return unchecked((int)(((long)other - key - 1) >> 63));");
         intKey.ShouldContain("return (data.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch(data, comparable) : FindIndexByBinarySearch(data, comparable);");
@@ -366,7 +367,7 @@ public class Item
         var secondary = codes["MasterMemory.SecondaryOnlyTable.g.cs"];
         secondary.ShouldContain("readonly int[] secondaryIndex0Keys;");
         secondary.ShouldContain("readonly struct SecondaryIndex0Comparable : IBranchlessComparable<int>");
-        secondary.ShouldContain("return (secondaryIndex0Keys.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch(secondaryIndex0Keys, comparable) : FindIndexByBinarySearch(secondaryIndex0Keys, comparable);");
+        secondary.ShouldContain("return (secondaryIndex0Keys.Length <= BranchlessKeySearchMaxLength) ? FindIndexByBranchlessSearch(secondaryIndex0Keys, comparable) : FindIndexByBinarySearch(secondaryIndex0Keys, comparable);");
         secondary.ShouldNotContain("RowComparable");
     }
 

@@ -27,7 +27,8 @@ namespace Benchmark
         const int QueryKeyCount = 1 << 16;
 
         // 100 rows fit in the L1 cache, 10,000 are a table of ordinary size, and the objects of 100,000 (about 70 MB)
-        // do not fit in the L3 cache. Above 32,768 rows MasterMemory searches with conditional jumps.
+        // do not fit in the L3 cache. The keys of all three are searched without conditional jumps, as up to 131,072
+        // keys are.
         [Params(100, 10_000, 100_000)]
         public int Rows;
 

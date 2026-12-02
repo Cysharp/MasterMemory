@@ -104,8 +104,9 @@ public class Other
 
         // Find and TryFind: the keys when there are any, else the rows
         item.ShouldContain("if (keys == null) { return FindIndexByIdInRows(key); }");
-        item.ShouldContain("return (keys.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch(keys, comparable) : FindIndexByBinarySearch(keys, comparable);");
+        item.ShouldContain("return (keys.Length <= BranchlessKeySearchMaxLength) ? FindIndexByBranchlessSearch(keys, comparable) : FindIndexByBinarySearch(keys, comparable);");
         item.ShouldContain("var comparable = new PrimaryIndexRowComparable(key);");
+        item.ShouldContain("return (data.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch(data, comparable) : FindIndexByBinarySearch(data, comparable);");
 
         // FindClosest and FindRange
         item.ShouldContain("? FindUniqueClosestCore(data, keys, new PrimaryIndexComparable(key), selectLower)");
@@ -124,7 +125,7 @@ public class Other
         var item = Helper.GenerateCode(Tables)["MasterMemory.ItemTable.g.cs"];
 
         // unique
-        item.ShouldContain("return (secondaryIndex0Keys.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch(secondaryIndex0Keys, comparable) : FindIndexByBinarySearch(secondaryIndex0Keys, comparable);");
+        item.ShouldContain("return (secondaryIndex0Keys.Length <= BranchlessKeySearchMaxLength) ? FindIndexByBranchlessSearch(secondaryIndex0Keys, comparable) : FindIndexByBinarySearch(secondaryIndex0Keys, comparable);");
         item.ShouldContain("if (index >= 0) { return secondaryIndex0[index]; }");
         item.ShouldContain("return FindUniqueClosestCore(secondaryIndex0, secondaryIndex0Keys, new SecondaryIndex0Comparable(key), selectLower);");
         item.ShouldContain("return FindUniqueRangeCore(secondaryIndex0, secondaryIndex0Keys, new SecondaryIndex0Comparable(min), new SecondaryIndex0Comparable(max));");
@@ -186,6 +187,7 @@ public class Other
         item.ShouldContain("return (secondaryIndex0.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch(secondaryIndex0, comparable) : FindIndexByBinarySearch(secondaryIndex0, comparable);");
         item.ShouldContain("readonly struct SecondaryIndex0Comparable : IBranchlessComparable<global::Item>");
         item.ShouldContain("return (key < other.No) ? -1 : (key > other.No) ? 1 : 0;");
+        item.ShouldNotContain("BranchlessKeySearchMaxLength"); // the switch of a search in keys, and no lookup searches any
         item.ShouldContain("return FindManyCore(secondaryIndex1, new SecondaryIndex1Comparable(row.Kind));");
         item.ShouldContain("readonly struct SecondaryIndex2Prefix1Comparable : IComparable<global::Item>");
 

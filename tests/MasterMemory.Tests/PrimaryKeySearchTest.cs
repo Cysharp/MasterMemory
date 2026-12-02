@@ -1,19 +1,37 @@
-﻿using MasterMemory.Tests.Tables;
+extern alias NoKeyArrays;
+
+using MasterMemory.Tests.Tables;
 using MasterMemory.Tests.TestStructures;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using Xunit;
+using RowSearchedRow = NoKeyArrays::MasterMemory.Tests.Fuzz.Target.UIntKeyRow;
+using RowSearchedTable = NoKeyArrays::MasterMemory.Tests.Fuzz.Target.Tables.UIntKeyRowTable;
 
 namespace MasterMemory.Tests
 {
     // A unique numeric primary key is looked up in one of three ways: at (key - first key) when the keys have no gap,
-    // by a search that halves without jumping up to TableBase.BranchlessSearchMaxLength rows, by the jumping search
-    // above that. Whatever the way, a lookup has to agree with the rows. The searches themselves are also tested on
-    // their own, in BinarySearchTest.
+    // by a search that halves without jumping up to a length, by the jumping search above that. The length is
+    // TableBase.BranchlessKeySearchMaxLength where the table has its keys in an array and searches that, and
+    // TableBase.BranchlessSearchMaxLength where it searches its rows. Whatever the way, a lookup has to agree with the
+    // rows. The searches themselves are also tested on their own, in BinarySearchTest.
     public class PrimaryKeySearchTest
     {
-        const int BranchlessSearchMaxLength = 32768; // TableBase<T>.BranchlessSearchMaxLength, which is protected
+        // the constants of TableBase<T>, which are protected
+        const int BranchlessSearchMaxLength = 32768;
+        const int BranchlessKeySearchMaxLength = 131072;
+
+        [Fact]
+        public void TheSwitchesAreWhereTheTestsLookForThem()
+        {
+            static int Constant(string name) => (int)typeof(TableBase<IntKeyMaster>)
+                .GetField(name, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+                .GetRawConstantValue();
+
+            Constant(nameof(BranchlessSearchMaxLength)).ShouldBe(BranchlessSearchMaxLength);
+            Constant(nameof(BranchlessKeySearchMaxLength)).ShouldBe(BranchlessKeySearchMaxLength);
+        }
 
         static IntKeyMasterTable Create(IEnumerable<int> ids)
         {
@@ -103,10 +121,11 @@ namespace MasterMemory.Tests
             table.TryFindById(5, out _).ShouldBeFalse();
         }
 
-        // one row more than the halving search takes, so the jumping search runs
+        // One key more than the halving search takes, so the jumping search runs. The ids have gaps, so the table has
+        // them in an array and searches that.
         [Theory]
-        [InlineData(BranchlessSearchMaxLength)]
-        [InlineData(BranchlessSearchMaxLength + 1)]
+        [InlineData(BranchlessKeySearchMaxLength)]
+        [InlineData(BranchlessKeySearchMaxLength + 1)]
         public void AroundTheSwitch(int count)
         {
             var table = Create(Enumerable.Range(0, count).Select(x => x * 2));
@@ -123,6 +142,29 @@ namespace MasterMemory.Tests
             table.FindById((count - 1) * 2).Id.ShouldBe((count - 1) * 2);
             table.TryFindById(-2, out _).ShouldBeFalse();
             table.TryFindById(count * 2, out _).ShouldBeFalse();
+        }
+
+        // The same for a table that searches its rows, which switches earlier: one generated with
+        // ReduceMemoryUsage = true, and so without an array of its keys.
+        [Theory]
+        [InlineData(BranchlessSearchMaxLength)]
+        [InlineData(BranchlessSearchMaxLength + 1)]
+        public void AroundTheSwitchInRows(int count)
+        {
+            var table = new RowSearchedTable(Enumerable.Range(0, count).Select(x => new RowSearchedRow { Id = (uint)x * 2, No = x }).ToArray());
+
+            table.Count.ShouldBe(count);
+            var random = new Random(1);
+            for (var i = 0; i < 20000; i++)
+            {
+                var index = random.Next(count);
+                table.FindById((uint)index * 2).No.ShouldBe(index);
+                table.TryFindById((uint)index * 2 + 1, out _).ShouldBeFalse();
+            }
+            table.FindById(0).No.ShouldBe(0);
+            table.FindById((uint)(count - 1) * 2).No.ShouldBe(count - 1);
+            table.TryFindById((uint)count * 2, out _).ShouldBeFalse();
+            table.TryFindById(uint.MaxValue, out _).ShouldBeFalse();
         }
 
         [Fact]

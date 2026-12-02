@@ -275,11 +275,12 @@ static class TableEmitter
             writer.Line("return false;");
         }
 
-        // Up to BranchlessSearchMaxLength rows a search costs the mispredicted jump of each step, so a key that can be
-        // compared by arithmetic is searched without jumps there; a larger table is better served by the jumps, which
-        // let the processor load what the next step reads ahead of time.
-        string Search(string rowsOrKeys) => IsBranchless(key)
-            ? $"({rowsOrKeys}.Length <= BranchlessSearchMaxLength) ? FindIndexByBranchlessSearch({rowsOrKeys}, comparable) : FindIndexByBinarySearch({rowsOrKeys}, comparable)"
+        // A search in a small table costs the mispredicted jump of each step, so a key that can be compared by
+        // arithmetic is searched without jumps there; a larger table is better served by the jumps, which let the
+        // processor load what the next step reads ahead of time. Where "larger" begins depends on what a step reads:
+        // BranchlessSearchMaxLength rows, or BranchlessKeySearchMaxLength keys, which lie closer together.
+        string Search(string rowsOrKeys, bool inKeys) => IsBranchless(key)
+            ? $"({rowsOrKeys}.Length <= {(inKeys ? "BranchlessKeySearchMaxLength" : "BranchlessSearchMaxLength")}) ? FindIndexByBranchlessSearch({rowsOrKeys}, comparable) : FindIndexByBinarySearch({rowsOrKeys}, comparable)"
             : $"FindIndexByBinarySearch({rowsOrKeys}, comparable)";
 
         writer.Line();
@@ -293,12 +294,14 @@ static class TableEmitter
                 writer.Line($"if (keys == null) {{ return FindIndexBy{methodName}InRows({parameters.Arguments}); }}");
                 writer.Line();
                 writer.Line($"var comparable = new {comparable}({parameters.Arguments});");
-                writer.Line($"return {Search("keys")};");
+                writer.Line($"return {Search("keys", inKeys: true)};");
             }
             else
             {
                 writer.Line($"var comparable = new {comparable}({parameters.Arguments});");
-                writer.Line($"return {Search((access == KeyAccess.Keys) ? key.KeysName : index)};");
+                writer.Line((access == KeyAccess.Keys)
+                    ? $"return {Search(key.KeysName, inKeys: true)};"
+                    : $"return {Search(index, inKeys: false)};");
             }
         }
 
@@ -310,7 +313,7 @@ static class TableEmitter
             using (writer.Block($"int FindIndexBy{methodName}InRows({parameters.Declaration})"))
             {
                 writer.Line($"var comparable = new {rowComparable}({parameters.Arguments});");
-                writer.Line($"return {Search(index)};");
+                writer.Line($"return {Search(index, inKeys: false)};");
             }
         }
 

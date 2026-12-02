@@ -65,7 +65,8 @@ namespace MasterMemory.Internal
         /// half is taken is a mask the key computes, not a branch. Returns the index of the equal element, or -1.
         /// A table small enough to stay in the processor's caches spends its lookup on the mispredicted jump of
         /// each step, which this avoids; on a large table the jumps are the better choice, see
-        /// <see cref="TableBase{TElement}.BranchlessSearchMaxLength"/>.
+        /// <see cref="TableBase{TElement}.BranchlessSearchMaxLength"/> for a search in the rows and
+        /// <see cref="TableBase{TElement}.BranchlessKeySearchMaxLength"/> for one in an array of keys.
         /// </summary>
         public static int FindBranchless<T, TComparable>(T[] array, TComparable comparable)
             where TComparable : struct, IBranchlessComparable<T>
