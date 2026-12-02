@@ -6,7 +6,7 @@ Source Generator based Embedded Typed Readonly In-Memory Document Database for .
 
 ![A row by its primary key in a table of 10,000 rows, random keys. Every engine is measured up to the row as an object.](https://raw.githubusercontent.com/Cysharp/MasterMemory/master/docs/MasterMemory-benchmark.png)
 
-MasterMemory lookups are **zero-allocation** and **1000** times faster than SQLite with its default settings.
+MasterMemory lookups are **zero-allocation** and **1900** times faster than SQLite with its default settings.
 
 Source Generator automatically generates a typed database structure from schemas (classes), which ensures that all queries are type-safe with full autocompletion support. This ensures both optimal performance and excellent usability.
 

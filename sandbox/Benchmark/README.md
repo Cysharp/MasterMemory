@@ -15,7 +15,7 @@ The rows are `TestDoc`: an `int` id, a GUID as a string, and about 300 character
 
 ## Results
 
-2026-11-30, commit `9852bdf`. BenchmarkDotNet 0.16.0-preview.2, default job. Windows 11, 13th Gen Intel Core i7-13700KF, .NET 11.0.0 (X64 RyuJIT x86-64-v3). MessagePack for C# 4.0.0-rc.1, DryDB 1.1.0, RocksDB 11.12.0, System.Data.SQLite 2.0.4 (SQLite 3.53.4), LiteDB 5.0.21.
+2026-11-30, commit `9852bdf`; the rows of MasterMemory again on 2026-12-02, commit `c9f1aee`, which changed its lookups (`Dictionary` and SQLite in memory were measured with them and came out as before, within 6%). BenchmarkDotNet 0.16.0-preview.2, default job. Windows 11, 13th Gen Intel Core i7-13700KF, .NET 11.0.0 (X64 RyuJIT x86-64-v3). MessagePack for C# 4.0.0-rc.1, DryDB 1.1.0, RocksDB 11.12.0, System.Data.SQLite 2.0.4 (SQLite 3.53.4), LiteDB 5.0.21.
 
 ### A row by its primary key (`LookupBenchmark`)
 
@@ -23,8 +23,8 @@ Mean time of one lookup, for random ids of rows that exist.
 
 | | 100 rows | 10,000 rows | 100,000 rows | Allocated per lookup |
 |---|---:|---:|---:|---:|
-| MasterMemory | 9.2 ns | 37.6 ns | 168.1 ns | 0 |
-| MasterMemory (ids without a gap) | 0.5 ns | 1.0 ns | 3.4 ns | 0 |
+| MasterMemory | 7.2 ns | 19.9 ns | 66.6 ns | 0 |
+| MasterMemory (ids without a gap) | 0.6 ns | 1.1 ns | 3.4 ns | 0 |
 | `Dictionary<int, TestDoc>` | 5.2 ns | 6.7 ns | 9.6 ns | 0 |
 | DryDB | 146.6 ns | 243.2 ns | 535.9 ns | 0.9 KB |
 | DryDB (raw bytes, no object) | 51.1 ns | 94.8 ns | 214.4 ns | 0 |
@@ -36,9 +36,9 @@ Mean time of one lookup, for random ids of rows that exist.
 | LiteDB in memory | 5,978.8 ns | 8,613.4 ns | 10,491.8 ns | 23 to 38 KB |
 | LiteDB file | 6,284.9 ns | 8,287.2 ns | 15,763.7 ns | 23 to 38 KB |
 
-- MasterMemory searches a sorted array: the time grows with the logarithm of the rows, and at 100,000 rows with the cache misses of a table that no longer fits the L3 cache.
+- MasterMemory searches a sorted array of the keys: the time grows with the logarithm of the rows.
 - "ids without a gap" are ids 1, 2, 3, ...: the row is read at its position and nothing is searched.
-- At 10,000 rows MasterMemory is 25 times faster than SQLite in memory with a prepared statement and 75 times faster than SQLite with a command created for every query.
+- At 10,000 rows MasterMemory is 48 times faster than SQLite in memory with a prepared statement and 141 times faster than SQLite with a command created for every query.
 
 ### Opening a database and reading one row (`LoadBenchmark`)
 
@@ -46,13 +46,13 @@ The other side of the lookups. MasterMemory reads the whole file and makes an ob
 
 | | 100 rows | 10,000 rows | 100,000 rows |
 |---|---:|---:|---:|
-| MasterMemory | 0.11 ms | 15.3 ms | 120.0 ms |
+| MasterMemory | 0.11 ms | 15.1 ms | 114.8 ms |
 | DryDB | 0.12 ms | 0.29 ms | 0.54 ms |
 | RocksDB | 2.66 ms | 2.69 ms | 2.68 ms |
 | SQLite | 0.20 ms | 0.21 ms | 0.21 ms |
 | LiteDB | 0.31 ms | 0.37 ms | 0.51 ms |
 
-MasterMemory allocates what the rows are: 0.14 MB, 13.8 MB and 136 MB. The table is read on one thread here; a database of several tables reads them at the same time with `maxDegreeOfParallelism`.
+MasterMemory allocates what the rows are: 0.14 MB, 13.8 MB and 137 MB. The table is read on one thread here; a database of several tables reads them at the same time with `maxDegreeOfParallelism`.
 
 ### The size of what is stored (`size`)
 
