@@ -43,7 +43,7 @@
 	<ItemGroup>
 		<!-- PrivateAssets="none": the default would pack these dependencies with exclude="Build,Analyzers" and keep MessagePack's
 		     source generator from a project that references only MasterMemory, whose tables then had no formatter. -->
-		<PackageReference Include="MessagePack" Version="4.0.0-rc.1" PrivateAssets="none" />
+		<PackageReference Include="MessagePack" Version="4.0.0" PrivateAssets="none" />
 		<!-- No MessagePack.LZ4 here: a table is written as it is unless the application passes options with a processor
 		     (MessageProcessor), and the package that has one, with its native library, is the application's to reference. -->
 	</ItemGroup>

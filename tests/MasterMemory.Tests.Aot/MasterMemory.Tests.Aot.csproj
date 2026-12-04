@@ -27,7 +27,7 @@
 	<ItemGroup>
 		<!-- MasterMemory does not reference it. One check gives a builder and a database the LZ4 processor, the way an
 		     application that wants compression does. -->
-		<PackageReference Include="MessagePack.LZ4" Version="4.0.0-rc.1" />
+		<PackageReference Include="MessagePack.LZ4" Version="4.0.0" />
 	</ItemGroup>
 
 	<ItemGroup>

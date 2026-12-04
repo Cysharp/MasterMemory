@@ -9,7 +9,7 @@
 	<ItemGroup>
 		<!-- MasterMemory does not reference it: compression is what an application plugs in. The tests do, to read the
 		     databases of v3 (Golden/*.bin), which are compressed, and to write compressed ones. -->
-		<PackageReference Include="MessagePack.LZ4" Version="4.0.0-rc.1" />
+		<PackageReference Include="MessagePack.LZ4" Version="4.0.0" />
 		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
 		<PackageReference Include="Shouldly" Version="4.2.1" />
 		<PackageReference Include="xunit.v3" Version="4.0.3" />
