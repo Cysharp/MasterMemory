@@ -68,7 +68,7 @@ namespace MasterMemory.AotTests
                 var again = new MemoryDatabase(binary, options).MonsterTable;
                 Equal(true, ReferenceEquals(interned.FindByMonsterId(10).Note, again.FindByMonsterId(20).Note), "the pool of the options");
                 options.ClearInternedStrings();
-                Equal(false, ReferenceEquals(interned.FindByMonsterId(10).Note, new MemoryDatabase(binary, options).MonsterTable.FindByMonsterId(10).Note), "a new pool after ClearInternedStrings");
+                Equal(false, ReferenceEquals(interned.FindByMonsterId(10).Note, new MemoryDatabase(binary, options).MonsterTable.FindByMonsterId(10).Note), "an emptied pool after ClearInternedStrings");
                 Equal(false, ReferenceEquals(new MemoryDatabase(binary).MonsterTable.FindByMonsterId(10).Note, new MemoryDatabase(binary).MonsterTable.FindByMonsterId(10).Note), "a pool of its own without options");
 
                 // a builder made from a database writes the way the database was read

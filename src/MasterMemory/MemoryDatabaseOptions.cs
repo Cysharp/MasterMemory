@@ -40,6 +40,10 @@ namespace MasterMemory
         // interned strings is: the pool is the interning factory's, and nothing but this chain has that factory.
         MessagePackSerializerOptions? serializerOptionsWithInterning;
 
+        // The interning factory of that chain. The pool is the factory's, so this is what ClearInternedStrings
+        // empties; the resolver, with the formatters that were made for the chain, stays as it is.
+        StringInterningFormatterFactory? interningFactory;
+
         public MemoryDatabaseOptions()
         {
         }
@@ -82,10 +86,10 @@ namespace MasterMemory
         public MessagePackMessageProcessor? MessageProcessor { get; init; }
 
         /// <summary>
-        /// Lets go of the pool of interned strings: of the pool itself, not only of what is in it. The strings stay
-        /// with the databases that have them. The next database read with these options starts a new pool, so it does
-        /// not share its strings with the ones before it. A database that is being read meanwhile finishes with the
-        /// pool it started with.
+        /// Empties the pool of interned strings. The strings stay with the databases that have them. The next database
+        /// read with these options fills the pool again, so it does not share its strings with the ones before it.
+        /// What MessagePack made for these options, the formatters of the table types among it, stays. A database
+        /// that is being read meanwhile goes on in the emptied pool.
         /// </summary>
         /// <remarks>
         /// For options that are kept while databases come and go, to drop the strings that no database has any more;
@@ -93,20 +97,10 @@ namespace MasterMemory
         /// </remarks>
         public void ClearInternedStrings()
         {
-            // TODO: MessagePack 4.0.0. Its StringInterningFormatterFactory has Clear(), which empties the pool and
-            // nothing else; 4.0.0-rc.1 does not have it. When the package reference becomes 4.0.0:
-            //   - keep the factory in a field (StringInterningFormatterFactory? interningFactory), made in
-            //     CreateInterningResolver by Publish, so that two threads end up with one factory
-            //   - here, in place of the line below: Volatile.Read(ref interningFactory)?.Clear();
-            //   - take Skip off CompatibilityTest.ClearInternedStringsKeepsTheFormatters
-            //   - say so in the summary above, in the comments of the two fields and of CreateInterningResolver,
-            //     and in the README: the formatters stay, and a database that is being read meanwhile goes on in
-            //     the emptied pool
-            //
-            // Until then the pool cannot be had without the chain it is in, so the whole of it goes: the pool, and
-            // the formatters that were made for reading with it. The next database makes them again.
-            // What a builder writes with (serializerOptions) is another chain and stays.
-            Volatile.Write(ref serializerOptionsWithInterning, null);
+            // The factory's Clear() swaps in an empty table: nothing is locked against the databases that are being
+            // read, and the memory the pool had grown to goes with the old table. No factory yet means no database
+            // was read with interning, so there is nothing to empty.
+            Volatile.Read(ref interningFactory)?.Clear();
         }
 
         public bool Equals(MemoryDatabaseOptions? other)
@@ -147,7 +141,7 @@ namespace MasterMemory
                 ?? Publish(ref serializerOptions, CreateOptions(FormatterFactory == null ? defaultResolver : CreateResolver(FormatterFactory)));
         }
 
-        // What a database is read with. Made once, and again after ClearInternedStrings.
+        // What a database is read with. Made once.
         internal MessagePackSerializerOptions GetReadOptions()
         {
             if (!InternString)
@@ -164,12 +158,19 @@ namespace MasterMemory
         // application, because a resolver does not give its chain back: nothing can be put in front of options that
         // are made already.
         //
-        // The factory is made here and nothing else has it, so its pool is reached through these options only. That
-        // is what makes letting go of the resolver the same as letting go of the pool: there is no set to empty (which
-        // would keep the memory it had grown to), and nothing to lock.
+        // The factory is made here, once, and nothing but these options has it, so its pool is reached through them
+        // only. Two threads that come here at the same time each make a resolver, and both resolvers get the factory
+        // that was stored first: whichever resolver is kept, its pool is the one ClearInternedStrings empties.
         MessagePackFormatterResolver CreateInterningResolver()
         {
-            return CreateResolver(MessagePackFormatterFactory.Combine(new StringInterningFormatterFactory(), FormatterFactory ?? MessagePackFormatterFactory.DefaultAot));
+            var factory = Volatile.Read(ref interningFactory);
+            if (factory == null)
+            {
+                var made = new StringInterningFormatterFactory();
+                factory = Interlocked.CompareExchange(ref interningFactory, made, null) ?? made;
+            }
+
+            return CreateResolver(MessagePackFormatterFactory.Combine(factory, FormatterFactory ?? MessagePackFormatterFactory.DefaultAot));
         }
 
         MessagePackSerializerOptions CreateOptions(MessagePackFormatterResolver resolver)

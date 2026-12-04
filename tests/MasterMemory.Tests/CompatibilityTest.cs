@@ -779,10 +779,9 @@ namespace MasterMemory.Tests
             new DatabaseBuilder(options).Append(new[] { new Sample { Id = 1, Age = 2, FirstName = name, LastName = name } }).Build().ShouldBe(bin);
         }
 
-        // TODO: MessagePack 4.0.0, see MemoryDatabaseOptions.ClearInternedStrings. Emptying the pool is all it has to
-        // do: what MessagePack made for reading with the options, the formatters of every table type among it, is not
-        // to be made again for the next database. With 4.0.0-rc.1 the whole of it goes with the pool.
-        [Fact(Skip = "waits for StringInterningFormatterFactory.Clear() of MessagePack 4.0.0")]
+        // Emptying the pool is all ClearInternedStrings does: what MessagePack made for reading with the options, the
+        // formatters of every table type among it, is not made again for the next database.
+        [Fact]
         public void ClearInternedStringsKeepsTheFormatters()
         {
             var bin = new DatabaseBuilder().Append(new[] { new Sample { Id = 1, Age = 2, FirstName = "a", LastName = "a" } }).Build();

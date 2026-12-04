@@ -302,7 +302,7 @@ var builder = new DatabaseBuilder(options);
 ```
 
 * `InternString`: if you want to disable automatically interning, set it to false.
-* `ClearInternedStrings()` lets go of the pool of interned strings.
+* `ClearInternedStrings()` empties the pool of interned strings. The databases that were read keep their strings, and the formatters made for the options stay.
 * `FormatterFactory` supplies the formatters of the table types and their members. The default is `MessagePackFormatterFactory.DefaultAot` (source-generated and built-in formatters only, the same on the JIT as under IL2CPP and Native AOT); you can also specify your own formatter factory chain if needed.
 * `MessageProcessor` is what the tables are compressed with; the default leaves them as they are, see "Optimization and Compression".
 

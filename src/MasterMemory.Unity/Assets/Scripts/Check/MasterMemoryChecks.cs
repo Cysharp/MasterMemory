@@ -128,7 +128,7 @@ public static class MasterMemoryChecks
             Equal(true, ReferenceEquals(first, second), "databases read with the same options share their strings");
 
             options.ClearInternedStrings();
-            Equal(false, ReferenceEquals(first, new MemoryDatabase(binary, options).CheckMonsterTable.FindByMonsterId(10).Note), "a new pool after ClearInternedStrings");
+            Equal(false, ReferenceEquals(first, new MemoryDatabase(binary, options).CheckMonsterTable.FindByMonsterId(10).Note), "an emptied pool after ClearInternedStrings");
 
             var written = new DatabaseBuilder(options).Append(monsters).Build();
             Equal(monsters.Length, new MemoryDatabase(written, options with { InternString = false }).CheckMonsterTable.Count, "a builder and a copy made by with");
