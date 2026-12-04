@@ -10,3 +10,9 @@ jobs:
       contents: read
       pull-requests: read
     uses: Cysharp/Actions/.github/workflows/pr-harness.yaml@main
+    with:
+      # sandbox/ is benchmarks and playgrounds, which are not shipped. The benchmark compares with SQLite, whose
+      # packages are public domain. dependency-review has no path exclusion, so those two are named for it.
+      exclude-license-input-paths: |
+        sandbox/
+      allow-dependencies-licenses: pkg:nuget/SourceGear.sqlite3,pkg:nuget/System.Data.SQLite

@@ -3,17 +3,24 @@
 
 namespace MasterMemory.SourceGenerator;
 
-readonly record struct MasterMemoryGeneratorOptions(string? Namespace, string PrefixClassName, bool IsReturnNullIfKeyNotFound)
+// The Omit* members are the reverse of the attribute's properties, so that default(MasterMemoryGeneratorOptions),
+// which stands for "no attribute", is the attribute's defaults: everything generated, memory not reduced.
+readonly record struct MasterMemoryGeneratorOptions(string? Namespace, string PrefixClassName, bool OmitMetaDatabase, bool OmitValidator, bool ReduceMemoryUsage)
 {
+    public const string GenerateMetaDatabase = nameof(GenerateMetaDatabase);
+    public const string GenerateValidator = nameof(GenerateValidator);
+
     public static MasterMemoryGeneratorOptions FromAttribute(AttributeData attributeData)
     {
         var args = attributeData.NamedArguments;
 
         var ns = args.FirstOrDefault(x => x.Key == nameof(Namespace)).Value.Value as string ?? null;
         var prefix = args.FirstOrDefault(x => x.Key == nameof(PrefixClassName)).Value.Value as string ?? "";
-        var isReturnNull = args.FirstOrDefault(x => x.Key == nameof(IsReturnNullIfKeyNotFound)).Value.Value as bool? ?? null;
+        var generateMetaDatabase = args.FirstOrDefault(x => x.Key == GenerateMetaDatabase).Value.Value as bool? ?? null;
+        var generateValidator = args.FirstOrDefault(x => x.Key == GenerateValidator).Value.Value as bool? ?? null;
+        var reduceMemoryUsage = args.FirstOrDefault(x => x.Key == nameof(ReduceMemoryUsage)).Value.Value as bool? ?? false;
 
-        return new MasterMemoryGeneratorOptions(ns, prefix, isReturnNull ?? false);
+        return new MasterMemoryGeneratorOptions(ns, prefix, OmitMetaDatabase: !(generateMetaDatabase ?? true), OmitValidator: !(generateValidator ?? true), ReduceMemoryUsage: reduceMemoryUsage);
     }
 
     public static void EmitAttribute(IncrementalGeneratorPostInitializationContext context)
@@ -32,7 +39,37 @@ namespace MasterMemory
     {
         public string? Namespace { get; set; } = null;
         public string PrefixClassName { get; set; } = "";
+
+        // Until v3 this made every FindBy*** of a unique key return null for a key that is not there. It is kept so that
+        // a project that sets it is told what to do; it is read by nothing.
+        [Obsolete("IsReturnNullIfKeyNotFound was removed in MasterMemory v4. FindBy*** of a unique key always throws KeyNotFoundException for a key that is not found, also where its result is compared with null: use TryFindBy***(key, out var row) for a key that may be missing, and remove this setting.", true)]
+        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
         public bool IsReturnNullIfKeyNotFound { get; set; } = false;
+
+        /// <summary>
+        /// Generates the metadata of the tables: MemoryDatabase.GetMetaDatabase() and CreateMetaTable() of every table.
+        /// The default is true. Set it to false where nothing reads the metadata, to make the generated code smaller.
+        /// </summary>
+        public bool GenerateMetaDatabase { get; set; } = true;
+
+        /// <summary>
+        /// Generates the validation of the database: MemoryDatabase.Validate(), which runs IValidatable&lt;T&gt;.Validate
+        /// of every row and checks the unique keys. The default is true. Set it to false where the database is not
+        /// validated, to make the generated code smaller.
+        /// </summary>
+        public bool GenerateValidator { get; set; } = true;
+
+        /// <summary>
+        /// Makes the tables take less memory, at the cost of slower lookups. The default is false. Set it to true
+        /// where memory matters more than the speed of lookups.
+        /// What it does today: an index whose key holds no reference (a number, an enum, a DateTime, a Guid, and a
+        /// composite key of those; not a string) keeps the keys of its rows in an array beside them by default. A
+        /// lookup searches the keys, which lie together in memory, and reads a row only once it is found: several
+        /// times faster where the rows are not in the processor's caches. The array is the size of the key for every
+        /// row of the index, 4 bytes for an int. With this set, no index has such an array, and a lookup reads the
+        /// key out of a row at every step of its search.
+        /// </summary>
+        public bool ReduceMemoryUsage { get; set; } = false;
     }
 }
 """);

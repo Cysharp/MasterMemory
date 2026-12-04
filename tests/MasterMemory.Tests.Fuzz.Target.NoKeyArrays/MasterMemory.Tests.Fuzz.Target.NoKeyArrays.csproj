@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!-- The sources of MasterMemory.Tests.Fuzz.Target, generated a second time with ReduceMemoryUsage = true: the same tables
+	     and the same targets, with every lookup searching the rows. FindFuzzTest in MasterMemory.Tests runs the targets of
+	     both assemblies, so the lookups that are generated without key arrays are held to the same answers. -->
+	<PropertyGroup>
+		<TargetFramework>net9.0</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+		<IsPackable>false</IsPackable>
+		<!-- the generated code goes where the linked sources look for it -->
+		<RootNamespace>MasterMemory.Tests.Fuzz.Target</RootNamespace>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<Compile Include="..\MasterMemory.Tests.Fuzz.Target\*.cs" LinkBase="Target" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\..\src\MasterMemory\MasterMemory.csproj" />
+		<ProjectReference Include="..\..\src\MasterMemory.SourceGenerator\MasterMemory.SourceGenerator.csproj">
+			<OutputItemType>Analyzer</OutputItemType>
+			<ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+		</ProjectReference>
+	</ItemGroup>
+
+</Project>

@@ -1,11 +1,11 @@
 {
   "dependencies": {
     "com.cysharp.runtimeunittesttoolkit": {
-      "version": "https://github.com/Cysharp/RuntimeUnitTestToolkit.git?path=RuntimeUnitTestToolkit/Assets/RuntimeUnitTestToolkit#2.6.0",
+      "version": "https://github.com/Cysharp/RuntimeUnitTestToolkit.git?path=RuntimeUnitTestToolkit/Assets/RuntimeUnitTestToolkit#2.6.2",
       "depth": 0,
       "source": "git",
       "dependencies": {},
-      "hash": "4e3dbfaa9c40b5cfdcb71a1d4e8bca0d45ca1055"
+      "hash": "6491c8a6f86bfd061e16accffa4d2ef16d9ad36a"
     },
     "com.github-glitchenzo.nugetforunity": {
       "version": "https://github.com/GlitchEnzo/NuGetForUnity.git?path=/src/NuGetForUnity",
@@ -15,7 +15,7 @@
       "hash": "7c80e98d3b56ecbcf854a9336458b6b0dedf1b8f"
     },
     "com.github.mastermemory.internal": {
-      "version": "file:C:/Users/S04451/Documents/GitHub/MasterMemory/src/MasterMemory/bin/Debug/netstandard2.0",
+      "version": "file:../../MasterMemory/bin/Debug/netstandard2.1",
       "depth": 0,
       "source": "local",
       "dependencies": {}
