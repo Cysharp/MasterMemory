@@ -94,7 +94,7 @@ namespace MasterMemory.Tests
             }
         }
 
-        static string Show<TKey>(TKey key) => (key == null) ? "null" : (key is string s) ? "\"" + s + "\"" : key.ToString();
+        static string Show<TKey>(TKey key) => (key == null) ? "null" : (key is string s) ? "\"" + s + "\"" : FormattableString.Invariant($"{key}");
 
         // the pairs FindRangeBy is asked: a spread of the probes against itself, so min after max is asked as well
         static IEnumerable<(TKey min, TKey max)> RangePairs<TKey>(TKey[] probes)

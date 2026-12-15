@@ -138,7 +138,7 @@ namespace MasterMemory
 
         static protected TElement ThrowKeyNotFound<TKey>(TKey key)
         {
-            throw new KeyNotFoundException("DataType: " + typeof(TElement).FullName + ", Key: " + key?.ToString());
+            throw new KeyNotFoundException(FormattableString.Invariant($"DataType: {typeof(TElement).FullName}, Key: {key}"));
         }
 
         // An index is searched by a key that compares itself to what the index is searched in (the generated code
